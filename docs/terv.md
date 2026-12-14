@@ -22,10 +22,9 @@
 ## 2. Terv
 
 ### 2.1 Architektúra (GCP)
-- **Frontend:** PWA (SvelteKit vagy Next.js), lejátszó MediaSession API-val, fejezetlista, sebesség, alvásidőzítő, mondatszintű követés.
-- **Backend:** Cloud Run (FastAPI/Python – a PDF/EPUB eszközök miatt), Firebase Auth, Firestore (metaadat, haladás), Cloud Storage (forrás + audio), Cloud CDN.
-- **Aszinkron gyártósor:** Pub/Sub vagy Cloud Tasks + Cloud Run worker (Workflows, ha összetett lesz). Fejezetenként dolgozunk, hogy az első fejezet percek alatt hallgatható legyen.
-- **Android:** 1. lépés PWA/TWA (Capacitor), háttérlejátszás és offline letöltés; 2. lépés szükség esetén natív (Kotlin/Media3) lejátszó.
+Részletes rendszerterv (komponensek, adatfolyam, adatmodell, állapotgép, kvóta, biztonság): **[rendszerterv.md](rendszerterv.md)**.
+
+Rövid összefoglaló: PWA kliens → Cloud Run API → Pub/Sub/Cloud Tasks → worker-ek (ingestion, text pipeline, TTS orchestrator, post-processing, QA) → Cloud Storage + Firestore, TTS szolgáltatók adapter mögött.
 
 ### 2.2 Szövegfeldolgozó pipeline
 1. **Betöltés:** PDF (PyMuPDF/pdfplumber, szkennelthez Document AI OCR), EPUB (ebooklib – a szerkezet már fejezetekre bontott), web (trafilatura/readability).
