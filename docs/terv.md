@@ -127,6 +127,40 @@ Feltevés: mindenki aktív előfizető (10 óra új hang/hó), nincs megosztott 
 - **A skálázás szinte lineáris**: a TTS >90%, mert az infra fix része felhígul. Az egyetlen igazi kar a $/óra: modellválasztás, cache-találat, lazy generálás, közkincs tartalom megosztott cache-e.
 - A korábbi "50/500/5000 könyv/hó" táblázat ugyanez, csak könyvben kifejezve (1 könyv = 9 óra); itt már felhasználóra bontva.
 
+### 5.E Intenzív hallgató: napi 2–3 óra (≈ 75 óra/hó, tartomány 60–90)
+Feltevés: amit meghallgat, azt új tartalomként kell legyártani (nincs megosztott cache), 1x sebességű hang. Ha 1,5x sebességgel hallgat, ugyanennyi hallgatási idő 1,5× annyi legyártott hang.
+
+**Egy felhasználó havi költsége**
+| Modell | $/óra | TTS / hó (75 óra) | Tartomány (60–90 óra) | + nem-TTS (~$0,075/óra) | **Összesen / hó** |
+|---|---|---|---|---|---|
+| Standard/WaveNet | 0,22 | $17 | 13–20 | $6 | **~$22** |
+| Neural2 | 0,89 | $67 | 53–80 | $6 | **~$72** |
+| Gemini 2.5 Flash TTS | 0,91 | $68 | 55–82 | $6 | **~$74** |
+| Gemini 3.x Flash (2027-es ár) | 1,63 | $122 | 98–147 | $6 | **~$128** |
+| Chirp 3 HD | 1,67 | $125 | 100–150 | $6 | **~$131** |
+| Gemini 2.5 Pro TTS | 1,82 | $137 | 109–164 | $6 | **~$143** |
+
+(Az ingyenes 1M karakter/hó csak ~$30 értékű számlázási fiókonként, itt elhanyagolható.)
+
+**Összes havi költség felhasználószám szerint** (75 óra/fő, fix infra: 1 fő ~$10, 10 fő $50, 100 fő $200, 1000 fő $900)
+| Felhasználó | Hang / hó | Chirp 3 HD | Gemini 2.5 Flash | Standard |
+|---|---|---|---|---|
+| 1 | 75 óra | ~$135 | ~$80 | ~$30 |
+| 10 | 750 óra | ~$1 360 | ~$790 | ~$270 |
+| 100 | 7 500 óra | ~$13 300 | ~$7 600 | ~$2 400 |
+| 1 000 | 75 000 óra | ~$131 500 | ~$74 800 | ~$23 000 |
+
+**Következtetések**
+- Ezen a használati szinten a költség **~$75–130 / felhasználó / hó** (Flash vagy Chirp). Egy fogyasztói előfizetés (tipikusan $10–20/hó) ennek töredékét hozná: **a minden-új-hang-generálás modell nem fenntartható.**
+- Személyes használatra ez havi ~$75–130 magadnak. Kb. 8 könyv/hó, tehát nagyságrendileg az Audible árával egyező, de bármilyen PDF/web tartalomra.
+- A TTS a költség ~95%-a, az infra mellékes.
+- **Mi változtat érdemben:**
+  1. Megosztott cache közkincs és népszerű tartalomra (egyszer legyártva, sok hallgató): az egyetlen módszer, ami nagyságrendet számít, de a privát feltöltésekre nem hat.
+  2. Olcsóbb szint alapértelmezettnek (Standard $22 vs Chirp $131 – ha a minőség magyarul elfogadható, hogy mi az "elég jó", a Fázis 0 mondja meg).
+  3. Használati korlát (óra/hó a csomagban) és/vagy kredites árazás.
+  4. Saját GPU-n futtatott nyílt modell: nagy volumennél lehet nagyságrenddel olcsóbb óránként, de a magyar minőség és az üzemeltetés bizonytalan; külön vizsgálat kell (nincs adatom, nem becsültem).
+  5. Volumenkedvezmény / committed use a Google-nél 1000+ felhasználónál.
+
 ## 6. Nyitott kérdések a döntéshez
 1. Üzleti modell: ingyenes + előfizetés, vagy csak saját használatra (személyes eszköz)? Ez a költségkeretet alapvetően megváltoztatja.
 2. Elfogadható-e hangonként előre kiválasztott, de nem klónozott hang (igen, ez a terv), vagy kell saját hang?
