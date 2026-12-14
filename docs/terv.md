@@ -71,37 +71,61 @@ Megjegyzés: a "GCP Enterprise agent platform" alatt a Vertex AI + Cloud TTS (Mo
 
 ## 5. Költségszámítás
 
-### 5.1 Feltevések
-- Egy "átlagkönyv": 80 000 szó ≈ **500 000 karakter** (magyarnál ~560 000) ≈ **9 óra** hang (150 szó/perc).
-- Gemini: 9 óra = 32 400 mp × 25 = **810 000 audio token**; bemenet ≈ 150–200 000 szövegtoken.
+A költség három rétegből áll, ebben a sorrendben érdemes olvasni: **(A) egységár** → **(B) felhasználói profil** → **(C) fix infra** → **(D) összeg**.
 
-### 5.2 TTS-költség / könyv (egyszeri, cache-elve)
-| Modell | Számítás | Költség/könyv | Költség/óra hang |
+### 5.0 Átváltások
+- 1 óra hang ≈ 9 000 szó ≈ **55 600 karakter** (HU ~62 000).
+- Gemini: 1 óra = 3 600 mp × 25 = **90 000 audio token**; a bemeneti szöveg ≈ 17–22 000 token/óra.
+- Egy átlagkönyv ≈ 9 óra.
+
+### 5.A Egységköltség: 1 óra hang előállítása (TTS, token/karakter szint)
+| Modell | Számítás | **$ / óra hang** | $ / 9 órás könyv |
 |---|---|---|---|
-| Chirp 3 HD | 0,5 M kar. × $30 | **~$15** (HU ~$17) | ~$1,7 |
-| Gemini 2.5 Flash TTS | 0,81 M × $10 + 0,2 M × $0,5 | **~$8,2** | ~$0,9 |
-| Gemini 2.5 Pro TTS | 0,81 M × $20 + 0,2 M × $1 | **~$16,4** | ~$1,8 |
-| Gemini 3.x Flash (2026-ig) | 0,81 M × $9 + bemenet | ~$7,4 | ~$0,8 |
-| Gemini 3.x Flash (2027-től, ha $18) | 0,81 M × $18 + bemenet | ~$14,7 | ~$1,6 |
+| Standard/WaveNet | 55,6 e kar. × $4/M | 0,22 | 2 |
+| Neural2 | 55,6 e kar. × $16/M | 0,89 | 8 |
+| **Chirp 3 HD** | 55,6 e kar. × $30/M | **1,67** | 15 |
+| **Gemini 2.5 Flash TTS** | 90 e × $10/M + 20 e × $0,5/M | **0,91** | 8,2 |
+| Gemini 2.5 Pro TTS | 90 e × $20/M + 20 e × $1/M | 1,82 | 16,4 |
+| Gemini 3.x Flash, 2026 végéig | 90 e × $9/M + bemenet | ~0,82 | ~7,4 |
+| Gemini 3.x Flash, 2027-től (ha $18) | 90 e × $18/M + bemenet | ~1,63 | ~14,7 |
 
-Ma 2026. 12. 14. van, a preview-kedvezmény hetek múlva lejár: **a tervezést a 2027-es árakkal kell végezni.**
+Ez a termék **változó költsége**: óránként $0,9–1,8 a használt modelltől függően. Az 5.A-n kívül más költség elenyésző (5.C).
 
-### 5.3 Egyéb változó költség / könyv (becslés)
-- LLM előfeldolgozás (Gemini Flash, ~0,2–0,4 M token): ~$0,2–0,6 (ár nem verifikált).
-- Szkennelt PDF OCR (Document AI): oldalanként ~$1,5/1000 oldal nagyságrend → 300 oldal ≈ $0,5 (ellenőrizendő).
-- Tárolás: Opus ~32 kbps → ~130 MB/könyv, ~$0,003/hó. Elhanyagolható.
-- Kiszolgálás (CDN/egress): ~$0,01–0,02 egy teljes végighallgatás. Kicsi, de ez skálázódik a hallgatással, nem a gyártással.
+### 5.B Felhasználói profil: mennyit költ egy ember havonta (csak TTS, ÚJ legyártott hang)
+A cache miatt az számít, mennyi *új* hangot gyártunk, nem a hallgatás.
 
-### 5.4 Infra / hó (Cloud Run, Firestore, Storage, CDN, Pub/Sub, Auth)
-| Szint | Új könyv/hó | Infra (becslés) | TTS (Chirp, ~$15) | TTS (Gemini Flash, ~$8–15) |
-|---|---|---|---|---|
-| MVP/béta | 50 | $30–80 | ~$750 | ~$400–750 |
-| Kis indulás | 500 | $100–250 | ~$7 500 | ~$4 000–7 500 |
-| Növekedés | 5 000 | $600–1 500 | ~$75 000 | ~$40 000–75 000 |
+| Profil | Új hang/hó | Chirp 3 HD | Gemini 2.5 Flash |
+|---|---|---|---|
+| Személyes, könnyű (1 könyv) | 9 óra | $15 (a havi 1M ingyenes karakterrel ~$0) | $8 |
+| Személyes, rendszeres (3 könyv) | 27 óra | $45 (ingyenes keret után ~$15) | $25 |
+| Aktív előfizető | 10 óra | $17 | $9 |
+| Nagyfelhasználó | 30 óra | $50 | $27 |
 
-**Fő következtetés:** az infra másodlagos, a TTS dominál (>90%). A termék gazdaságosságát a cache-hit arány, az ingyenes kvóta és az árazási modell dönti el:
-- Ár/óra hang önköltség ≈ $1–2 → az előfizetésnek (pl. havi 10 óra/fő = $10–20 költség) ezt fedeznie kell; ingyenes szint csak kis kvótával (pl. 1 fejezet/hó vagy a Chirp havi ingyenes 1M karaktere).
-- Optimalizálás: fejezet-szintű igény szerinti (lazy) generálás – csak azt gyártjuk le, amit hallgatnak; nyilvános (public domain) tartalmak megosztott cache-e; a Chirp és a Gemini keverése (alapértelmezett olcsóbb, prémium opcionális); GCP committed use / enterprise kedvezmény egyeztetése nagyobb volumennél.
+Az ingyenes keret (1M karakter/hó ≈ 18 óra Chirp) a **számlázási fiókra** vonatkozik, nem felhasználónként: termékként összesen ~$30/hó értékű.
+
+### 5.C Nem-TTS költség
+**Változó, óránként (becslés):** LLM előfeldolgozás, OCR, tárolás, CDN: **~$0,05–0,10 / óra hang**, azaz a TTS-nek 3–10%-a. (Tárolás ~15 MB/óra Opusban; teljes végighallgatás kiszolgálása ~$0,01–0,02.)
+
+**Fix infra havonta (Cloud Run, Firestore, Storage, Pub/Sub, Auth, domain, monitoring):**
+- MVP/béta: **$30–80**
+- Kis termék (~100–1000 felhasználó): $100–300
+- Nagyobb (~5000+): $600–1 500
+
+### 5.D Összeg: havi költség felhasználószám szerint
+Feltevés: mindenki aktív előfizető (10 óra új hang/hó), nincs megosztott cache.
+
+| Felhasználó | Új hang/hó | TTS (Chirp) | TTS (Gemini Flash) | Infra (fix+változó) | **Összesen (Chirp)** | **Összesen (Flash)** | **/ felhasználó (Chirp / Flash)** |
+|---|---|---|---|---|---|---|---|
+| 1 (személyes) | 10 óra | $17 | $9 | ~$40 | ~$57 | ~$49 | (a fix infra dominál; személyesen elég olcsóbb tárhely, ~$5–10) |
+| 10 | 100 óra | $167 | $91 | ~$50 | ~$220 | ~$140 | $22 / $14 |
+| 100 | 1 000 óra | $1 670 | $910 | ~$200 | ~$1 900 | ~$1 100 | $19 / $11 |
+| 1 000 | 10 000 óra | $16 700 | $9 100 | ~$900 | ~$17 600 | ~$10 000 | $18 / $10 |
+
+**Olvasat:**
+- **Egységköltség: $1–2 / óra hang.** Személyes használatra ez havonta néhány tíz dollár; fix infra nélkül (egyszerű, kis hostolás) $5–10 az infra.
+- **Termékként** a felhasználónkénti önköltség ~$10–20/hó (10 óra), tehát az előfizetési díj ennél magasabb legyen, vagy a kvóta kisebb.
+- **A skálázás szinte lineáris**: a TTS >90%, mert az infra fix része felhígul. Az egyetlen igazi kar a $/óra: modellválasztás, cache-találat, lazy generálás, közkincs tartalom megosztott cache-e.
+- A korábbi "50/500/5000 könyv/hó" táblázat ugyanez, csak könyvben kifejezve (1 könyv = 9 óra); itt már felhasználóra bontva.
 
 ## 6. Nyitott kérdések a döntéshez
 1. Üzleti modell: ingyenes + előfizetés, vagy csak saját használatra (személyes eszköz)? Ez a költségkeretet alapvetően megváltoztatja.
