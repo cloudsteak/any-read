@@ -57,7 +57,8 @@ Előfeltétel: egy meglévő GCP projekt számlázással; `gcloud`, `gh`, OpenTo
 2. **Infra:** merge `main`-re, az infra workflow magától lefut. Ez létrehozza az Artifact Registry-t, a bucketet, a Firestore adatbázist, a két Cloud Run szolgáltatást és a service accountokat. Az első revízió egy üres „hello” kép; a valódi képet a következő lépés tölti fel.
 3. **Google OAuth (egyszeri, kézi, mert a Google nem ad rá API-t).** Google Cloud Console > **Google Auth platform** (régebbi nevén *APIs & Services > OAuth consent screen* és *Credentials*). Közvetlenül: `https://console.cloud.google.com/auth/overview?project=<PROJEKT_ID>`.
    1. **Overview** > *Get started*: alkalmazás neve, támogatási e-mail, **Audience: External**, kapcsolattartó e-mail, *Create*.
-   2. **Audience** > *Publishing status* > **Publish app** (éles állapot). Tesztmódban csak a felsorolt tesztfelhasználók léphetnének be.
+   2. **Audience**: egyelőre maradjon a **Testing** állapot. Ilyenkor **csak a tesztfelhasználók** tudnak bejelentkezni (legfeljebb 100 fő): add fel őket az *Audience > Test users > Add users* alatt, a saját Google-fiókodat is. Mindenki más a bejelentkezésnél elutasítást kap.
+      Későbbi éles indításhoz (bárki regisztrálhat) ugyanitt a *Publish app* gomb kell, **kódot vagy konfigurációt nem kell módosítani**. A `openid`, `email`, `profile` scope-ok nem érzékenyek, ezért Google-ellenőrzés nem szükséges.
    3. **Data Access**: csak `openid`, `email`, `profile` scope. Ezek nem érzékenyek, ezért **nincs szükség Google ellenőrzésre**.
    4. **Clients** (`https://console.cloud.google.com/auth/clients?project=<PROJEKT_ID>`) > *Create client* > **Web application**. *Authorized JavaScript origins*: a frontend címe (`gcloud run services describe any-read-frontend --region "$REGION" --format='value(status.url)'`). Redirect URI nem kell.
    5. A kapott **Client ID**-t (nem titok, a client secret nem kell) írd be az `infra/10-fundamentals/config.auto.tfvars` fájl `google_client_id` sorába, és merge-eld `main`-re: az infra workflow beállítja a két szolgáltatásban.
@@ -78,7 +79,7 @@ cd frontend && npm test
 - Valódi Google ID token ellenőrzés, Firestore, Cloud Storage, `tofu plan/apply`, a workflow-k, a Cloud Run telepítés.
 - **A Chirp 3 HD hívás.** A hangnevek (`hu-HU-Chirp3-HD-Aoede`, `en-US-Chirp3-HD-Aoede`) feltételezések: ellenőrizd a hivatalos hanglistán, és szükség esetén állítsd `VOICE_HU` / `VOICE_EN` környezeti változóval. Az MP3 kimenet és a 3000 bájtos darabméret szintén ellenőrizendő (`MAX_CHUNK_BYTES`).
 - **A Gemini adapter** (`tts_provider = "gemini"` a `config.auto.tfvars` fájlban): a magyar támogatás nem igazolt.
-- Az OAuth „In production” állapot és az alkalmazás megjelenítése `run.app` címen: ha a Google a megjelenítéshez hitelesített domaint kér, kell egy saját domain a frontend elé (`extra_allowed_origins` változó).
+- **Az OAuth jelenleg Testing állapotú:** csak a felvett tesztfelhasználók léphetnek be, nyitott regisztráció (bárki) még nincs. Az éles állapotra (*Publish app*) váltás a Google oldalán egy kattintás. Az alkalmazás megjelenítése `run.app` címen: ha a Google éles állapotban hitelesített domaint kér, kell egy saját domain a frontend elé (`extra_allowed_origins` változó).
 
 ## Ismert korlátok
 
