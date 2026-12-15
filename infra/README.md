@@ -99,12 +99,12 @@ A 2. és a 6. lépésben ellenőrizd, hogy a **megfelelő fiókkal** vagy bejele
 
 A `gcloud auth login` csak a `gcloud` parancsot jelentkezteti be. A **programok** (köztük az OpenTofu) nem ezt használják, hanem az **ADC**-t (*Application Default Credentials*): egy külön, a gépeden tárolt belépést. Ezért kell a 7. lépés: nélküle a `tofu plan` vagy `tofu apply` hitelesítési hibával áll meg, még akkor is, ha a `gcloud` parancsok működnek.
 
-Fontos tudnivaló a bootstrap szkript (4. pont) és az ADC kapcsolatáról:
+Hogyan dolgozik együtt ez a bootstrap szkripttel (4. pont)? Nem kell semmit kézzel beállítanod:
 
-- A szkript **szolgáltatásfiók-megszemélyesítést** (impersonation) állít be: az ADC-d ezután nem közvetlenül a te fiókodként, hanem az `any-read-tofu-apply` szolgáltatásfiókként dolgozik, a te engedélyeddel. Így az OpenTofu pontosan azokat a jogokat használja, amelyeket a szolgáltatásfióknak szántunk, és a GitHub Actions is ugyanazzal a fiókkal dolgozik.
-- Ehhez a szkript, ha még nincs megszemélyesítő ADC-d, **egy újabb böngészős belépést** kér: `gcloud auth application-default login --impersonate-service-account=<SZOLGÁLTATÁSFIÓK>`. Ezt nem kell kézzel futtatnod, de ha a szkript megáll ezen, tudd, hogy ez a lépés történik.
-- Ha később az ADC lejár (vagy átállítod), a megszemélyesítést bármikor visszaállítja a bootstrap szkript újrafuttatása, vagy kézzel: `gcloud auth application-default login --impersonate-service-account=any-read-tofu-apply@${PROJECT_ID}.iam.gserviceaccount.com`.
-- A visszaállítás a sima, saját fiókos ADC-re: `gcloud auth application-default revoke`, majd újra a 7. lépés.
+- Az OpenTofu a **saját ADC-belépéseddel** indul, és a telepítést az `any-read-tofu-apply` szolgáltatásfiók **nevében** végzi (impersonation). Ezt a `source infra/env.sh` kapcsolja be (`GOOGLE_IMPERSONATE_SERVICE_ACCOUNT` változó). Így az OpenTofu pontosan azokkal a jogokkal dolgozik, amelyeket a szolgáltatásfióknak szántunk, és a GitHub Actions is ugyanazt a fiókot használja.
+- A bootstrap szkript **mindent magától elintéz**: bekapcsolja a szükséges Google API-kat, a szükséges jogot megadja neked (és annak a fióknak is, amelyikkel az ADC-ben bejelentkeztél, ha az eltér), beállítja az ADC kvótaprojektjét, és **ellenőrzi**, hogy tényleg működik-e a szolgáltatásfiók nevében kért token. Ha a jog még nem terjedt szét, kb. 3 percig újrapróbálja.
+- Ha az ADC-d egy régebbi próbálkozásból szolgáltatásfiókot személyesít meg, a szkript **magától visszaállítja** egy sima belépésre, és újra bejelentkeztet. Böngészős jóváhagyást kérhet, de parancsot nem kell begépelned.
+- Ha a szkript hibával áll meg, **futtasd újra**: onnan folytatja, ahol abbahagyta, a már létrehozott dolgokat kihagyja.
 
 ## 4. Első beüzemelés (egyszer)
 
@@ -126,14 +126,14 @@ Mit csinál a szkript, sorban:
 2. Bekapcsolja a szükséges Google API-kat.
 3. Létrehozza az **állapot-tárolót** (Cloud Storage bucket): verziózott, nem nyilvános.
 4. Létrehozza az `any-read-tofu-apply` szolgáltatásfiókot (ezen a néven dolgozik az OpenTofu), és megadja neki a szükséges jogokat.
-5. Megengedi **neked**, hogy ezt a fiókot a nevében használd (impersonation). Ezért kérhet még egy böngészős belépést (`gcloud auth application-default login --impersonate-service-account=…`). Itt is a saját Google-fiókoddal lépj be.
+5. Megengedi **neked**, hogy ezt a fiókot a nevében használd. Ha még nincs ADC-belépésed, itt kér egyet egy böngészőablakkal (a saját Google-fiókoddal), majd ellenőrzi, hogy a szolgáltatásfiók nevében kapsz-e tokent.
 6. Elindítja a `12-oidc` szkriptet, amely:
    - létrehozza a GitHub–Google **Workload Identity** kapcsolatot (kulcs nélküli belépés a GitHub Actions számára),
    - létrehozza a `plan` (csak olvas) és az `apply` (módosít) szolgáltatásfiókot,
    - beállítja a **GitHub repó változóit**,
    - létrehozza az `apply` nevű GitHub környezetet, amely **csak a `main` ágról** használható.
 
-A végén a szkript kiírja a létrehozott azonosítókat. Ezeket nem kell elmentened, a GitHub változókba már bekerültek.
+A szkript a `infra/10-fundamentals/backend.hcl` fájlt is **magától létrehozza** (az állapot-tároló nevével; nincs a gitben), és a végén kiírja a következő parancsokat. Az azonosítókat nem kell elmentened, a GitHub változókba már bekerültek.
 
 ### 4.2 Mit állított be a szkript a GitHubon?
 
@@ -170,18 +170,16 @@ A workflow csak akkor indul, ha az `infra/` mappában vagy a `.github/workflows/
 ### 5.2 Kézzel, a saját gépedről (hibakereséshez)
 
 ```bash
+# A repó gyökeréből. Ez állítja be a projektet, a régiót és azt, hogy az OpenTofu a
+# telepítő szolgáltatásfiók nevében dolgozzon (új terminálban mindig újra kell).
+source infra/env.sh
+
 cd infra/10-fundamentals
 
-# Egyszeri előkészítés: add meg, melyik tárolót használja az OpenTofu az állapothoz.
-cp backend.hcl.example backend.hcl
-# Szerkeszd a backend.hcl fájlt: a bucket értéke legyen az állapot-tároló neve
-# (a projekt azonosítója + "-any-read-tfstate", ha nem adtál meg mást). Ez a fájl nincs a gitben.
-
+# A backend.hcl fájlt a bootstrap szkript már létrehozta (az állapot-tároló nevével).
 tofu init -backend-config=backend.hcl
 
 # Terv: mit fog csinálni? Nem módosít semmit.
-# (A projekt és a régió a TF_VAR_project_id és TF_VAR_region változókból jön,
-#  ezeket a "source infra/env.sh" állította be. Nem kell -var.)
 tofu plan
 
 # Végrehajtás: csak ha a tervet jónak találtad.
@@ -199,7 +197,7 @@ tofu output
 tofu output frontend_url
 ```
 
-Ha az ADC-belépés lejárt vagy nem a megfelelő fiókot használja, a `tofu` hitelesítési hibát ad. Ilyenkor futtasd újra a bootstrap szkriptet (idempotens, többször is lefuttatható), vagy: `gcloud auth application-default login --impersonate-service-account=any-read-tofu-apply@${PROJECT_ID}.iam.gserviceaccount.com`.
+Ha az ADC-belépés lejárt, vagy a `tofu` hitelesítési hibát ad, futtasd újra a bootstrap szkriptet. Többször is lefuttatható, és magától rendbe teszi a belépést.
 
 ## 6. A beüzemelés további lépései (sorrend)
 
@@ -217,7 +215,7 @@ Ettől kezdve az alkalmazás módosítása (a `backend/` vagy a `frontend/` mapp
 | `Missing GitHub variable …` a workflow-ban | A bootstrap szkript nem futott le, vagy nem fejeződött be. Futtasd újra a 4.1 pontot, és ellenőrizd a változókat (4.2). |
 | `The active gcloud account cannot read project …` | Rossz fiók van bejelentkezve, vagy nincs jogod a projekthez. `gcloud auth list`, `gcloud config set account <FIÓK_EMAIL>`. |
 | `billingEnabled: false` | A projekthez nincs számlázás kapcsolva. Kapcsold be a Google Cloud Console Billing oldalán. |
-| `Application default credentials cannot yet act as …` | A szkript most már 2 percig újrapróbálja, és kiírja a gcloud tényleges hibaüzenetét. Három gyakori ok: (1) a jogosultság még nem terjedt szét, várj pár percet, és futtasd újra; (2) az ADC böngészős belépésnél **másik Google-fiókot** választottál, mint amivel a `gcloud auth login`-t csináltad: `gcloud auth application-default revoke`, majd futtasd újra a szkriptet, és ugyanazt a fiókot válaszd; (3) az *IAM Service Account Credentials* API nincs bekapcsolva: `gcloud services enable iamcredentials.googleapis.com --project="$PROJECT_ID"`, majd futtasd újra a szkriptet. A diagnózishoz: `gcloud auth application-default print-access-token > /dev/null` kiírja a hibát. |
+| `Could not act as … Run this script again` | A szkript kb. 3 percig újrapróbálta, de a Google nem adott tokent a szolgáltatásfiók nevében. A kiírt „Last answer from Google” szöveg megmondja az okot. Leggyakrabban a jogosultság szétterjedése tart tovább: **futtasd újra a szkriptet** (onnan folytatja, és minden szükséges lépést megismétel, API-bekapcsolást, jogadást, ellenőrzést). Kézzel semmit nem kell bekapcsolnod. |
 | `gh` hibák (`Could not create the apply environment`) | A GitHub-fiókodnak adminisztrátori joga kell a repón. Ellenőrizd: `gh auth status`. |
 | `Error acquiring the state lock` | Egy másik futás fogja az állapotot, vagy egy korábbi megszakadt. Várj, majd próbáld újra. Csak akkor oldd fel kézzel (`tofu force-unlock <AZONOSÍTÓ>`), ha biztos vagy benne, hogy semmi nem fut. |
 | `Policy … allUsers` / nem lehet nyilvánossá tenni a Cloud Run-t | Szervezeti szabály tiltja a nyilvános elérést. Az alkalmazás böngészőből nyilvánosan éri el a szolgáltatásokat, ehhez a szabályt a szervezet adminjával kell módosítani. |

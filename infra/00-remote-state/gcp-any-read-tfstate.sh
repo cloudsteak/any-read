@@ -136,7 +136,7 @@ require_gcloud_project() {
   fi
 }
 
-require_commands gcloud
+require_commands gcloud curl
 
 if [[ -z "$PROJECT_ID" ]]; then
   PROJECT_ID=$(gcloud config get-value project 2>/dev/null || true)
@@ -163,8 +163,31 @@ require_gcloud_login
 require_gcloud_groups services storage iam
 require_gcloud_project "$PROJECT_ID"
 
-echo "Enabling Cloud Storage API on ${PROJECT_ID}"
-gcloud services enable storage.googleapis.com --project="${PROJECT_ID}"
+# Every API this script needs is switched on here, before anything uses it.
+# iamcredentials is what lets OpenTofu act as the service account (impersonation).
+enable_apis() {
+  local apis=(
+    storage.googleapis.com
+    iam.googleapis.com
+    iamcredentials.googleapis.com
+    sts.googleapis.com
+    cloudresourcemanager.googleapis.com
+    serviceusage.googleapis.com
+  )
+  local api attempt
+  echo "Enabling Google Cloud APIs on ${PROJECT_ID}"
+  gcloud services enable "${apis[@]}" --project="${PROJECT_ID}"
+  for api in "${apis[@]}"; do
+    for attempt in 1 2 3 4 5 6 7 8; do
+      if [[ -n "$(gcloud services list --enabled --project="${PROJECT_ID}" --filter="config.name:${api}" --format="value(config.name)" 2>/dev/null)" ]]; then
+        break
+      fi
+      echo "Waiting for ${api} to become active (${attempt}/8)"
+      sleep 10
+    done
+  done
+}
+enable_apis
 
 if gcloud storage buckets describe "gs://${BUCKET_NAME}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
   echo "Bucket gs://${BUCKET_NAME} already exists"
@@ -182,11 +205,6 @@ gcloud storage buckets update "gs://${BUCKET_NAME}" --public-access-prevention
 # Same account and roles as infra/12-oidc. That script only adds GitHub impersonation.
 tofu_account_id="any-read-tofu-apply"
 tofu_email="${tofu_account_id}@${PROJECT_ID}.iam.gserviceaccount.com"
-
-# iamcredentials is what lets you act as the service account (impersonation). It must be on
-# before the application-default login below, or the token request fails in a fresh project.
-echo "Enabling IAM APIs on ${PROJECT_ID}"
-gcloud services enable iam.googleapis.com iamcredentials.googleapis.com --project="${PROJECT_ID}"
 
 if gcloud iam service-accounts describe "${tofu_email}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
   echo "Service account ${tofu_email} already exists"
@@ -230,48 +248,96 @@ gcloud iam service-accounts add-iam-policy-binding "${tofu_email}" \
   --role="roles/iam.serviceAccountTokenCreator" \
   --member="${operator_member}" >/dev/null
 
-adc_impersonates() {
-  local config_dir adc
+# OpenTofu uses plain application-default credentials (you) and impersonates the service account
+# through GOOGLE_IMPERSONATE_SERVICE_ACCOUNT, which infra/env.sh sets. So the ADC must be a normal
+# user login. An ADC that was created with --impersonate-service-account would impersonate twice.
+adc_file() {
+  local config_dir
   config_dir=$(gcloud info --format="value(config.paths.global_config_dir)")
-  adc="${config_dir}/application_default_credentials.json"
-  [[ -n "$config_dir" && -f "$adc" ]] && grep -q "${tofu_email}" "$adc"
+  printf '%s/application_default_credentials.json' "$config_dir"
 }
 
-if ! adc_impersonates; then
-  echo "Starting application-default login as ${tofu_email}. A browser window will open."
-  saved="${CLOUDSDK_CORE_DISABLE_PROMPTS-}"
-  unset CLOUDSDK_CORE_DISABLE_PROMPTS
-  gcloud auth application-default login --impersonate-service-account="${tofu_email}" || die "gcloud auth application-default login failed."
-  if [[ -n "$saved" ]]; then
-    export CLOUDSDK_CORE_DISABLE_PROMPTS="$saved"
+adc_token() {
+  gcloud auth application-default print-access-token 2>/dev/null
+}
+
+ensure_user_adc() {
+  local adc saved
+  adc=$(adc_file)
+  if [[ -f "$adc" ]] && grep -Eq 'impersonated_service_account|service_account_impersonation_url' "$adc"; then
+    echo "Resetting application-default credentials: they impersonated a service account, which this setup no longer uses."
+    gcloud auth application-default revoke --quiet >/dev/null 2>&1 || true
   fi
-fi
-# The grant and the API can take a couple of minutes to take effect, so retry for a while.
-# Only stderr is kept (it names the real reason); the token itself goes to /dev/null.
-set +e
-token_err=""
-token_code=1
-for attempt in 1 2 3 4 5 6 7 8; do
-  token_err=$(gcloud auth application-default print-access-token 2>&1 >/dev/null)
-  token_code=$?
-  if [[ "$token_code" -eq 0 ]]; then
-    break
+  if [[ -z "$(adc_token)" ]]; then
+    echo "Starting application-default login. A browser window will open. Choose ${GCLOUD_ACCOUNT}."
+    saved="${CLOUDSDK_CORE_DISABLE_PROMPTS-}"
+    unset CLOUDSDK_CORE_DISABLE_PROMPTS
+    gcloud auth application-default login || die "gcloud auth application-default login failed."
+    if [[ -n "$saved" ]]; then
+      export CLOUDSDK_CORE_DISABLE_PROMPTS="$saved"
+    fi
   fi
-  echo "Waiting for the impersonation grant to take effect (attempt ${attempt}/8)"
-  sleep 15
-done
-set -e
-if [[ "$token_code" -ne 0 ]]; then
-  echo "Last error from gcloud:" >&2
-  printf '%s\n' "$token_err" | sed 's/^/  /' >&2
-  echo "" >&2
-  echo "Things to check:" >&2
-  echo "  - The browser login for application-default must use the same Google account as gcloud: ${GCLOUD_ACCOUNT}" >&2
-  echo "    (gcloud auth application-default revoke, then run this script again, and pick that account)." >&2
-  echo "  - If the error mentions an API that is not enabled, enable it and run this script again:" >&2
-  echo "    gcloud services enable iamcredentials.googleapis.com --project=${PROJECT_ID}" >&2
-  echo "  - A permission error right after the first run is usually propagation. Wait a few minutes and run this script again." >&2
-  die "Application default credentials cannot yet act as ${tofu_email}."
+  [[ -n "$(adc_token)" ]] || die "Application default credentials are not usable."
+  gcloud auth application-default set-quota-project "${PROJECT_ID}" >/dev/null
+}
+
+# The account behind the ADC may differ from the gcloud account (the browser lets you pick).
+# Whichever it is, it needs permission to act as the service account, so grant it here.
+grant_adc_account() {
+  local token email member
+  token=$(adc_token)
+  email=$(curl -s --max-time 20 -d "access_token=${token}" https://oauth2.googleapis.com/tokeninfo     | grep -o '"email": *"[^"]*"' | head -1 | sed 's/.*: *"\(.*\)"/\1/')
+  if [[ -z "$email" ]]; then
+    echo "Could not tell which account the application-default login uses. Continuing with ${GCLOUD_ACCOUNT}."
+    return 0
+  fi
+  if [[ "$email" == "$GCLOUD_ACCOUNT" ]]; then
+    return 0
+  fi
+  echo "The application-default login uses ${email}, not ${GCLOUD_ACCOUNT}. Granting it the same access."
+  if [[ "$email" == *.gserviceaccount.com ]]; then
+    member="serviceAccount:${email}"
+  else
+    member="user:${email}"
+  fi
+  gcloud iam service-accounts add-iam-policy-binding "${tofu_email}" \
+    --project="${PROJECT_ID}" \
+    --role="roles/iam.serviceAccountTokenCreator" \
+    --member="${member}" >/dev/null
+}
+
+# Ask Google for a token as the service account, using the ADC. This is the real path OpenTofu
+# takes, so if it works here it works there. A new grant can need a few minutes to spread.
+check_impersonation() {
+  local token body code="000" attempt
+  body=$(mktemp)
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    token=$(adc_token)
+    if [[ -n "$token" ]]; then
+      code=$(curl -s -o "$body" -w '%{http_code}' --max-time 30 -X POST \
+        -H "Authorization: Bearer ${token}" \
+        -H "x-goog-user-project: ${PROJECT_ID}" \
+        -H "Content-Type: application/json" \
+        -d '{"scope":["https://www.googleapis.com/auth/cloud-platform"]}' \
+        "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${tofu_email}:generateAccessToken") || code="000"
+      if [[ "$code" == "200" ]]; then
+        rm -f "$body"
+        return 0
+      fi
+    fi
+    echo "Waiting for the permission to take effect (attempt ${attempt}/12, HTTP ${code})"
+    sleep 15
+  done
+  echo "Last answer from Google:" >&2
+  sed 's/^/  /' "$body" >&2 || true
+  rm -f "$body"
+  return 1
+}
+
+ensure_user_adc
+grant_adc_account
+if ! check_impersonation; then
+  die "Could not act as ${tofu_email}. Run this script again: it picks up where it stopped."
 fi
 
 echo "OpenTofu applies as ${tofu_email}"
@@ -286,10 +352,15 @@ else
   "$oidc_script" --project-id "${PROJECT_ID}" --bucket-name "${BUCKET_NAME}" --location "${LOCATION}"
 fi
 
+backend_hcl="$(cd "$(dirname "$0")" && pwd)/../10-fundamentals/backend.hcl"
+printf 'bucket = "%s"\nprefix = "any-read/infra"\n' "${BUCKET_NAME}" > "$backend_hcl"
+echo "Wrote ${backend_hcl} (git-ignored)."
+
 echo "GitHub Actions can plan on a pull request to main and apply after a merge to main."
 echo "The workflow runs only when infra/ or .github/workflows/ changes."
-echo "Local OpenTofu, from infra/10-fundamentals, one command at a time:"
-echo "  tofu init"
-echo "  tofu plan -var=\"project_id=${PROJECT_ID}\" -var=\"region=${LOCATION}\""
-echo "  tofu apply -var=\"project_id=${PROJECT_ID}\" -var=\"region=${LOCATION}\""
-echo "backend.tf must name this bucket. The default name is ${PROJECT_ID}-any-read-tfstate."
+echo "Local OpenTofu, from the repository root, one command at a time:"
+echo "  source infra/env.sh"
+echo "  cd infra/10-fundamentals"
+echo "  tofu init -backend-config=backend.hcl"
+echo "  tofu plan"
+echo "  tofu apply"
