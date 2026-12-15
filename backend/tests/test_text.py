@@ -66,3 +66,33 @@ def test_extract_text_rejects_non_pdf_and_broken_pdf():
 def test_extract_text_enforces_the_size_cap():
     with pytest.raises(PdfError):
         extract_text(make_pdf("x" * 500), 100)
+
+
+WORDS = ["alma", "körte", "szilva", "barack", "dió", "cseresznye", "meggy", "eper", "málna", "szőlő"]
+
+
+def _body(i: int, n: int = 5) -> str:
+    return "\n".join(f"{WORDS[(i + k) % 10]} {WORDS[(i * 3 + k) % 10]} mondat {i * 10 + k}" for k in range(n))
+
+
+def test_running_headers_and_footers_are_removed_but_body_text_stays():
+    from app.pdf import strip_running_lines
+
+    pages = [f"Éves jelentés 2024\n{_body(i)}\nOldal {i} / 8\nBizalmas" for i in range(1, 9)]
+    out = "\n".join(strip_running_lines(pages))
+    assert "Éves jelentés" not in out and "Oldal" not in out and "Bizalmas" not in out
+    assert _body(5) in out
+
+
+def test_a_book_without_running_lines_is_unchanged():
+    from app.pdf import strip_running_lines
+
+    pages = [_body(i, 7) for i in range(8)]
+    assert strip_running_lines(pages) == pages
+
+
+def test_short_documents_are_left_alone():
+    from app.pdf import strip_running_lines
+
+    pages = ["Fejléc\nszöveg a", "Fejléc\nszöveg b"]
+    assert strip_running_lines(pages) == pages

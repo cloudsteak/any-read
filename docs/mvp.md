@@ -89,7 +89,8 @@ cd frontend && npm test
 - A Google ID token 1 órás; lejárat után újra be kell jelentkezni (nincs frissítő token). A lejátszás közben letöltött rész tovább szól.
 - Ugyanazt a részt egy példányon belül csak egyszer generálja, több példány között ritkán kétszer is.
 - A napi keret tenantonként van, globális plafon nincs: a nyitott regisztráció miatt tarts költségriasztást, és szükség esetén csökkentsd a `daily_char_limit` változót.
-- Szereplők nincsenek, a szöveg tisztítása egyszerű (fejléc/lábléc, lábjegyzet kezelése nincs).
+- Szereplők nincsenek. Lábjegyzetek kezelése nincs.
+- A fejléc/lábléc szűrés heurisztikus (`pdf.py`): 4+ oldalas PDF-ben azt a sort hagyja ki, amely az oldalak felén legalább (és min. 3-on) az oldal első vagy utolsó két sorában ismétlődik (a számjegyeket figyelmen kívül hagyja, így az „Oldal 3 / 8” is kiesik). Ahol nincs ismétlődő sor (pl. ebook), a szöveg változatlan. Az ismétlődő tartalmú, de valódi törzsszöveget (pl. táblázat azonos első sorokkal) tévesen kivághatja.
 - A szakszó-kiejtés szabályalapú: beépített szótár (IT, AI, API, CPU… és sok angol szó) plusz a saját szótár. Ami nincs benne, azt a magyar hang magyarosan olvassa; később LLM-es (Gemini Flash) címkézés bővítheti.
 
 ## Hangsúly, tempó, kiejtés
