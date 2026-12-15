@@ -69,14 +69,34 @@ gcloud config set project <PROJEKT_ID>
 gcloud projects describe <PROJEKT_ID>
 gcloud billing projects describe <PROJEKT_ID>      # a billingEnabled értéke: true legyen
 
-# 6) Belépés a GitHub CLI-vel. Megnyílik egy böngészőablak.
+# 6) ADC-belépés (Application Default Credentials). Ezt használja az OpenTofu és a Google
+#    kódkönyvtárak, ha a gépedről futnak. Megnyílik egy böngészőablak, ott jóváhagyod.
+gcloud auth application-default login
+
+# 7) A számlázási és kvótaprojekt beállítása az ADC-hez. Enélkül egyes API-hívások
+#    a "quota project" hiányára panaszkodnak.
+gcloud auth application-default set-quota-project <PROJEKT_ID>
+
+# 8) Ellenőrzés: kapsz-e tokent az ADC-ből? (Nem ír ki titkot, csak OK-t.)
+gcloud auth application-default print-access-token > /dev/null && echo "ADC rendben"
+
+# 9) Belépés a GitHub CLI-vel. Megnyílik egy böngészőablak.
 gh auth login
 gh auth status
 ```
 
-A 2. és az 5. lépésben ellenőrizd, hogy a **megfelelő fiókkal** vagy bejelentkezve. Több fiók esetén a `gcloud config set account <FIÓK_EMAIL>` vált.
+A 2. és az 5. lépésben ellenőrizd, hogy a **megfelelő fiókkal** vagy bejelentkezve. A 6. lépésben is **ugyanazzal a Google-fiókkal** lépj be, mint az 1. lépésben. Több fiók esetén a `gcloud config set account <FIÓK_EMAIL>` vált.
 
-> Az ADC-s belépést (`gcloud auth application-default login`) a következő lépésben a szkript maga kéri, ha szükség van rá. Külön kézzel csak akkor kell, ha később, a saját gépeden akarsz OpenTofu-t futtatni (lásd 5. pont), és a szkript által beállított belépés lejárt.
+### 3.2 Mi az ADC, és miért kell külön?
+
+A `gcloud auth login` csak a `gcloud` parancsot jelentkezteti be. A **programok** (köztük az OpenTofu) nem ezt használják, hanem az **ADC**-t (*Application Default Credentials*): egy külön, a gépeden tárolt belépést. Ezért kell a 6. lépés: nélküle a `tofu plan` vagy `tofu apply` hitelesítési hibával áll meg, még akkor is, ha a `gcloud` parancsok működnek.
+
+Fontos tudnivaló a bootstrap szkript (4. pont) és az ADC kapcsolatáról:
+
+- A szkript **szolgáltatásfiók-megszemélyesítést** (impersonation) állít be: az ADC-d ezután nem közvetlenül a te fiókodként, hanem az `any-read-tofu-apply` szolgáltatásfiókként dolgozik, a te engedélyeddel. Így az OpenTofu pontosan azokat a jogokat használja, amelyeket a szolgáltatásfióknak szántunk, és a GitHub Actions is ugyanazzal a fiókkal dolgozik.
+- Ehhez a szkript, ha még nincs megszemélyesítő ADC-d, **egy újabb böngészős belépést** kér: `gcloud auth application-default login --impersonate-service-account=<SZOLGÁLTATÁSFIÓK>`. Ezt nem kell kézzel futtatnod, de ha a szkript megáll ezen, tudd, hogy ez a lépés történik.
+- Ha később az ADC lejár (vagy átállítod), a megszemélyesítést bármikor visszaállítja a bootstrap szkript újrafuttatása, vagy kézzel: `gcloud auth application-default login --impersonate-service-account=any-read-tofu-apply@<PROJEKT_ID>.iam.gserviceaccount.com`.
+- A visszaállítás a sima, saját fiókos ADC-re: `gcloud auth application-default revoke`, majd újra a 6. lépés.
 
 ## 4. Első beüzemelés (egyszer)
 
