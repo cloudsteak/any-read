@@ -24,6 +24,7 @@ resource "google_cloud_run_v2_service" "backend" {
           cpu    = "1"
           memory = "1Gi"
         }
+        cpu_idle = true
       }
       env {
         name  = "STORE"
@@ -107,6 +108,7 @@ resource "google_cloud_run_v2_service" "frontend" {
           cpu    = "1"
           memory = "256Mi"
         }
+        cpu_idle = true
       }
       env {
         name  = "API_BASE_URL"
