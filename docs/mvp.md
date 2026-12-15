@@ -15,7 +15,7 @@ Frontend (Cloud Run, kis Node szerver)                    │      │          
 |---|---|---|
 | Frontend | vanilla JS, build nélkül; `server.js` szolgálja ki és futásidőben adja a `/config.js`-t (API URL, Google kliensazonosító). Nincs nginx. | `frontend/` |
 | Backend | FastAPI: token ellenőrzés, PDF → szöveg → részek, hang előállítás gyorsítótárral, haladás | `backend/` |
-| Modell | Chirp 3 HD (alap), Gemini TTS Vertex AI-n (`TTS_PROVIDER=gemini`) | `backend/app/tts/` |
+| Modell | Chirp 3 HD (alap), Gemini TTS Vertex AI-n (`tts_provider = "gemini"` a `config.auto.tfvars` fájlban) | `backend/app/tts/` |
 | Infra | OpenTofu, GCS remote state, Workload Identity Federation (kulcs nélkül) | `infra/` |
 | CI/CD | három workflow: infra, backend, frontend | `.github/workflows/` |
 
@@ -54,15 +54,15 @@ Előfeltétel: egy meglévő GCP projekt számlázással; `gcloud`, `gh`, OpenTo
    ./infra/00-remote-state/gcp-any-read-tfstate.sh
    ```
    Ez létrehozza a state bucketet és az `any-read-tofu-apply` fiókot, majd futtatja a `12-oidc` szkriptet: Workload Identity pool, plan/apply fiók, a GitHub változók (`GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_PLAN_SERVICE_ACCOUNT`, `GCP_APPLY_SERVICE_ACCOUNT`, `GCP_TF_STATE_BUCKET`, `GCP_REGION`) és az `apply` GitHub environment (csak `main`).
-2. **Infra:** merge `main`-re, vagy Actions → „Deploy Infrastructure” → Run workflow. Ez létrehozza az Artifact Registry-t, a bucketet, a Firestore adatbázist, a két Cloud Run szolgáltatást és a service accountokat. Az első revízió egy üres „hello” kép; a valódi képet a következő lépés tölti fel.
+2. **Infra:** merge `main`-re, az infra workflow magától lefut. Ez létrehozza az Artifact Registry-t, a bucketet, a Firestore adatbázist, a két Cloud Run szolgáltatást és a service accountokat. Az első revízió egy üres „hello” kép; a valódi képet a következő lépés tölti fel.
 3. **Google OAuth – kézi lépések** (ezt az OpenTofu nem tudja létrehozni):
    1. Google Cloud Console → *APIs & Services* → *OAuth consent screen* (*Google Auth platform*). Felhasználó típus: **External**. Töltsd ki az alkalmazás nevét és az elérhetőségi e-mailt.
    2. Scope-ok: csak `openid`, `email`, `profile`. Ezek nem érzékenyek, ezért **nincs szükség Google ellenőrzésre**.
    3. **Publishing status: *In production*** (*Publish app*). Ettől lesz éles: nem tesztfelhasználók, bárki bejelentkezhet. Tesztmódban csak a felsorolt tesztfelhasználók léphetnének be.
    4. *Credentials* → *Create credentials* → *OAuth client ID* → **Web application**. *Authorized JavaScript origins*: a frontend címe (`tofu output frontend_url`, vagy `https://any-read-frontend-<PROJEKTSZÁM>.<RÉGIÓ>.run.app`). Redirect URI nem kell.
-   5. A kapott **Client ID**-t (nem titok) add meg GitHub változóként: `GOOGLE_OAUTH_CLIENT_ID`. Utána futtasd újra az infra workflow-t, hogy a két szolgáltatás megkapja.
-4. **Alkalmazás telepítése:** Actions → „Deploy backend” és „Deploy frontend” → Run workflow (később `backend/**` vagy `frontend/**` módosítása `main`-en automatikusan telepít).
-5. **Opcionális változók:** `TTS_PROVIDER` (`chirp3hd` vagy `gemini`). Költségriasztás: állíts be GCP Budget alertet a projekten.
+   5. A kapott **Client ID**-t (nem titok) írd be az `infra/10-fundamentals/config.auto.tfvars` fájl `google_client_id` sorába, és merge-eld `main`-re: az infra workflow beállítja a két szolgáltatásban.
+4. **Alkalmazás telepítése:** automatikus. A „Deploy backend” és a „Deploy frontend” workflow lefut minden sikeres infra-futás után, és minden `backend/**` vagy `frontend/**` módosításra a `main`-en. Kézzel semmit nem kell indítani.
+5. **Hangmodell:** a `config.auto.tfvars` fájl `tts_provider` sora (`chirp3hd` vagy `gemini`). Költségriasztás: állíts be GCP Budget alertet a projekten.
 
 Helyi ellenőrzés:
 ```
@@ -77,7 +77,7 @@ cd frontend && npm test
 **Nem futott le, mert nincs hozzá GCP-hozzáférés ebben a környezetben:**
 - Valódi Google ID token ellenőrzés, Firestore, Cloud Storage, `tofu plan/apply`, a workflow-k, a Cloud Run telepítés.
 - **A Chirp 3 HD hívás.** A hangnevek (`hu-HU-Chirp3-HD-Aoede`, `en-US-Chirp3-HD-Aoede`) feltételezések: ellenőrizd a hivatalos hanglistán, és szükség esetén állítsd `VOICE_HU` / `VOICE_EN` környezeti változóval. Az MP3 kimenet és a 3000 bájtos darabméret szintén ellenőrizendő (`MAX_CHUNK_BYTES`).
-- **A Gemini adapter** (`TTS_PROVIDER=gemini`): a magyar támogatás nem igazolt.
+- **A Gemini adapter** (`tts_provider = "gemini"` a `config.auto.tfvars` fájlban): a magyar támogatás nem igazolt.
 - Az OAuth „In production” állapot és az alkalmazás megjelenítése `run.app` címen: ha a Google a megjelenítéshez hitelesített domaint kér, kell egy saját domain a frontend elé (`extra_allowed_origins` változó).
 
 ## Ismert korlátok

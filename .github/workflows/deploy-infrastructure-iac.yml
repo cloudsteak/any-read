@@ -1,3 +1,5 @@
+# Settings such as the Google client id and the speech model live in
+# infra/10-fundamentals/config.auto.tfvars, which OpenTofu loads by itself.
 # OpenTofu 1.13.11. Pull requests: fmt, tflint, validate, plan.
 # A push to main (a merge) applies. Authentication is Workload Identity Federation;
 # infra/12-oidc/gcp-github-actions.sh creates the pool and the two service accounts.
@@ -126,8 +128,6 @@ jobs:
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           GCP_REGION: ${{ vars.GCP_REGION }}
           GCP_TF_STATE_BUCKET: ${{ vars.GCP_TF_STATE_BUCKET }}
-          GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
-          TTS_PROVIDER: ${{ vars.TTS_PROVIDER }}
         run: |
           set -euo pipefail
           tofu init -input=false \
@@ -136,10 +136,6 @@ jobs:
           args=(-input=false -lock-timeout=5m -var="project_id=${GCP_PROJECT_ID}")
           if [ -n "${GCP_REGION}" ]; then
             args+=(-var="region=${GCP_REGION}")
-          fi
-          args+=(-var="google_client_id=${GOOGLE_OAUTH_CLIENT_ID}")
-          if [ -n "${TTS_PROVIDER}" ]; then
-            args+=(-var="tts_provider=${TTS_PROVIDER}")
           fi
           tofu plan "${args[@]}"
 
@@ -197,8 +193,6 @@ jobs:
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           GCP_REGION: ${{ vars.GCP_REGION }}
           GCP_TF_STATE_BUCKET: ${{ vars.GCP_TF_STATE_BUCKET }}
-          GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
-          TTS_PROVIDER: ${{ vars.TTS_PROVIDER }}
         run: |
           set -euo pipefail
           tofu init -input=false \
@@ -207,9 +201,5 @@ jobs:
           args=(-input=false -lock-timeout=5m -auto-approve -var="project_id=${GCP_PROJECT_ID}")
           if [ -n "${GCP_REGION}" ]; then
             args+=(-var="region=${GCP_REGION}")
-          fi
-          args+=(-var="google_client_id=${GOOGLE_OAUTH_CLIENT_ID}")
-          if [ -n "${TTS_PROVIDER}" ]; then
-            args+=(-var="tts_provider=${TTS_PROVIDER}")
           fi
           tofu apply "${args[@]}"
