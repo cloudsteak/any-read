@@ -55,12 +55,12 @@ Előfeltétel: egy meglévő GCP projekt számlázással; `gcloud`, `gh`, OpenTo
    ```
    Ez létrehozza a state bucketet és az `any-read-tofu-apply` fiókot, majd futtatja a `12-oidc` szkriptet: Workload Identity pool, plan/apply fiók, a GitHub változók (`GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_PLAN_SERVICE_ACCOUNT`, `GCP_APPLY_SERVICE_ACCOUNT`, `GCP_TF_STATE_BUCKET`, `GCP_REGION`) és az `apply` GitHub environment (csak `main`).
 2. **Infra:** merge `main`-re, az infra workflow magától lefut. Ez létrehozza az Artifact Registry-t, a bucketet, a Firestore adatbázist, a két Cloud Run szolgáltatást és a service accountokat. Az első revízió egy üres „hello” kép; a valódi képet a következő lépés tölti fel.
-3. **Google OAuth – kézi lépések** (ezt az OpenTofu nem tudja létrehozni):
-   1. Google Cloud Console → *APIs & Services* → *OAuth consent screen* (*Google Auth platform*). Felhasználó típus: **External**. Töltsd ki az alkalmazás nevét és az elérhetőségi e-mailt.
-   2. Scope-ok: csak `openid`, `email`, `profile`. Ezek nem érzékenyek, ezért **nincs szükség Google ellenőrzésre**.
-   3. **Publishing status: *In production*** (*Publish app*). Ettől lesz éles: nem tesztfelhasználók, bárki bejelentkezhet. Tesztmódban csak a felsorolt tesztfelhasználók léphetnének be.
-   4. *Credentials* → *Create credentials* → *OAuth client ID* → **Web application**. *Authorized JavaScript origins*: a frontend címe (`tofu output frontend_url`, vagy `https://any-read-frontend-<PROJEKTSZÁM>.<RÉGIÓ>.run.app`). Redirect URI nem kell.
-   5. A kapott **Client ID**-t (nem titok) írd be az `infra/10-fundamentals/config.auto.tfvars` fájl `google_client_id` sorába, és merge-eld `main`-re: az infra workflow beállítja a két szolgáltatásban.
+3. **Google OAuth (egyszeri, kézi, mert a Google nem ad rá API-t).** Google Cloud Console → **Google Auth platform** (régebbi nevén *APIs & Services → OAuth consent screen* és *Credentials*). Közvetlenül: `https://console.cloud.google.com/auth/overview?project=<PROJEKT_ID>`.
+   1. **Overview** → *Get started*: alkalmazás neve, támogatási e-mail, **Audience: External**, kapcsolattartó e-mail, *Create*.
+   2. **Audience** → *Publishing status* → **Publish app** (éles állapot). Tesztmódban csak a felsorolt tesztfelhasználók léphetnének be.
+   3. **Data Access**: csak `openid`, `email`, `profile` scope. Ezek nem érzékenyek, ezért **nincs szükség Google ellenőrzésre**.
+   4. **Clients** (`https://console.cloud.google.com/auth/clients?project=<PROJEKT_ID>`) → *Create client* → **Web application**. *Authorized JavaScript origins*: a frontend címe (`gcloud run services describe any-read-frontend --region "$REGION" --format='value(status.url)'`). Redirect URI nem kell.
+   5. A kapott **Client ID**-t (nem titok, a client secret nem kell) írd be az `infra/10-fundamentals/config.auto.tfvars` fájl `google_client_id` sorába, és merge-eld `main`-re: az infra workflow beállítja a két szolgáltatásban.
 4. **Alkalmazás telepítése:** automatikus. A „Deploy backend” és a „Deploy frontend” workflow lefut minden sikeres infra-futás után, és minden `backend/**` vagy `frontend/**` módosításra a `main`-en. Kézzel semmit nem kell indítani.
 5. **Hangmodell:** a `config.auto.tfvars` fájl `tts_provider` sora (`chirp3hd` vagy `gemini`). Költségriasztás: állíts be GCP Budget alertet a projekten.
 
