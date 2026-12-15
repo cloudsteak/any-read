@@ -50,7 +50,8 @@ Előfeltétel: egy meglévő GCP projekt számlázással; `gcloud`, `gh`, OpenTo
 
 1. **State bucket, service account, GitHub-kapcsolat** (a `dj-spl-monitor` mintája szerint):
    ```
-   ./infra/00-remote-state/gcp-any-read-tfstate.sh --project-id <PROJEKT_ID> --github-repo <OWNER>/<REPO>
+   source infra/env.sh
+   ./infra/00-remote-state/gcp-any-read-tfstate.sh
    ```
    Ez létrehozza a state bucketet és az `any-read-tofu-apply` fiókot, majd futtatja a `12-oidc` szkriptet: Workload Identity pool, plan/apply fiók, a GitHub változók (`GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_PLAN_SERVICE_ACCOUNT`, `GCP_APPLY_SERVICE_ACCOUNT`, `GCP_TF_STATE_BUCKET`, `GCP_REGION`) és az `apply` GitHub environment (csak `main`).
 2. **Infra:** merge `main`-re, vagy Actions → „Deploy Infrastructure” → Run workflow. Ez létrehozza az Artifact Registry-t, a bucketet, a Firestore adatbázist, a két Cloud Run szolgáltatást és a service accountokat. Az első revízió egy üres „hello” kép; a valódi képet a következő lépés tölti fel.

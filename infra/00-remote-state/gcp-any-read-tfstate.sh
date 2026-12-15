@@ -7,13 +7,14 @@
 
 set -euo pipefail
 
-PROJECT_ID=""
+# Values come from the environment (see ../env.sh) unless a flag below overrides them.
+PROJECT_ID="${PROJECT_ID:-}"
 BUCKET_NAME=""
-LOCATION="europe-west1"
-GITHUB_REPO=""
+LOCATION="${REGION:-europe-west1}"
+GITHUB_REPO="${GITHUB_REPO:-}"
 
 usage() {
-  echo "Usage: $0 --project-id PROJECT [--bucket-name NAME] [--location REGION] [--github-repo OWNER/NAME]" >&2
+  echo "Usage: $0 [--project-id PROJECT] [--bucket-name NAME] [--location REGION] [--github-repo OWNER/NAME]" >&2
   exit 2
 }
 
@@ -138,7 +139,14 @@ require_gcloud_project() {
 require_commands gcloud
 
 if [[ -z "$PROJECT_ID" ]]; then
-  echo "Pass --project-id." >&2
+  PROJECT_ID=$(gcloud config get-value project 2>/dev/null || true)
+  PROJECT_ID=$(printf '%s' "$PROJECT_ID" | tr -d '[:space:]')
+  [[ "$PROJECT_ID" == "(unset)" ]] && PROJECT_ID=""
+  [[ -n "$PROJECT_ID" ]] && echo "Using the gcloud default project."
+fi
+
+if [[ -z "$PROJECT_ID" ]]; then
+  echo "Pass --project-id, export PROJECT_ID, or run: source infra/env.sh" >&2
   usage
 fi
 

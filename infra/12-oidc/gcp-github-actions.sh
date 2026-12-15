@@ -12,16 +12,17 @@
 set -euo pipefail
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 
-PROJECT_ID=""
-GITHUB_REPO=""
+# Values come from the environment (see ../env.sh) unless a flag below overrides them.
+PROJECT_ID="${PROJECT_ID:-}"
+GITHUB_REPO="${GITHUB_REPO:-}"
 BUCKET_NAME=""
-LOCATION="europe-west1"
+LOCATION="${REGION:-europe-west1}"
 APPLY_BRANCH="main"
 POOL_ID="any-read-github"
 PROVIDER_ID="github"
 
 usage() {
-  echo "Usage: $0 --project-id PROJECT [--github-repo OWNER/NAME] [--bucket-name NAME] [--location REGION] [--apply-branch BRANCH] [--pool-id ID] [--provider-id ID]" >&2
+  echo "Usage: $0 [--project-id PROJECT] [--github-repo OWNER/NAME] [--bucket-name NAME] [--location REGION] [--apply-branch BRANCH] [--pool-id ID] [--provider-id ID]" >&2
   exit 2
 }
 
@@ -231,8 +232,14 @@ require_gh_login() {
   gh auth status || die "gh auth login did not produce a usable login."
 }
 
+if [[ -z "$PROJECT_ID" ]] && command -v gcloud >/dev/null 2>&1; then
+  PROJECT_ID=$(gcloud config get-value project 2>/dev/null || true)
+  PROJECT_ID=$(printf '%s' "$PROJECT_ID" | tr -d '[:space:]')
+  [[ "$PROJECT_ID" == "(unset)" ]] && PROJECT_ID=""
+fi
+
 if [[ -z "$PROJECT_ID" ]]; then
-  echo "Pass --project-id." >&2
+  echo "Pass --project-id, export PROJECT_ID, or run: source infra/env.sh" >&2
   usage
 fi
 

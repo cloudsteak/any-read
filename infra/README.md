@@ -25,8 +25,8 @@ Ez **nem** hozza létre a Google Cloud projektet és a számlázást, azokat el�
 
 ## 2. Mit kell előre előkészíteni?
 
-1. Egy **Google Cloud projekt**, amelyhez **számlázás van kapcsolva**. A projekt azonosítóját (nem a nevét!) fogod használni: `<PROJEKT_ID>`.
-2. Egy **GitHub repó**, amelybe a kód felkerült: `<OWNER>/<REPO>` (például a tulajdonos neve és a repó neve).
+1. Egy **Google Cloud projekt**, amelyhez **számlázás van kapcsolva**. A projekt azonosítóját (nem a nevét!) a 3. pontban **egyszer** kell megadnod, onnan a `PROJECT_ID` változó viszi tovább.
+2. Egy **GitHub repó**, amelybe a kód felkerült. A nevét (`<OWNER>/<REPO>`) a rendszer a git `origin` címéből olvassa ki, nem kell megadnod.
 3. Olyan Google-fiók, amelynek **tulajdonosi (Owner) jogosultsága** van a projekten. Ez a legegyszerűbb, mert a szkript szolgáltatásfiókokat hoz létre és jogosultságokat oszt ki.
 4. Olyan GitHub-fiók, amelynek **adminisztrátori joga** van a repón, mert a szkript GitHub-változókat és környezetet állít be.
 5. A következő programok a gépeden (vagy használj olyan környezetet, ahol megvannak, például Google Cloud Shell, ahol a `gcloud` alapból telepítve van; a többit ellenőrizd):
@@ -59,44 +59,52 @@ gcloud auth login
 # 2) Az aktuális fiók ellenőrzése. A fiókod mellett ACTIVE jelölésnek kell lennie.
 gcloud auth list
 
-# 3) A projektek listája. Innen másold ki a <PROJEKT_ID> értékét (a PROJECT_ID oszlopból).
+# 3) A projektek listája. Innen olvasd le a projekt azonosítóját (a PROJECT_ID oszlopból).
 gcloud projects list
 
-# 4) A projekt beállítása alapértelmezettnek.
-gcloud config set project <PROJEKT_ID>
+# 4) A projekt azonosítóját EGYSZER add meg ebben a terminálban. Innentől minden parancs
+#    és szkript ebből a változóból dolgozik, nem kell többet másolgatni.
+export PROJECT_ID="<PROJEKT_ID>"
+gcloud config set project "$PROJECT_ID"
 
-# 5) Ellenőrzés: eléred a projektet, és be van kapcsolva a számlázás?
-gcloud projects describe <PROJEKT_ID>
-gcloud billing projects describe <PROJEKT_ID>      # a billingEnabled értéke: true legyen
+# 5) A többi érték (régió, GitHub repó) és az OpenTofu változói magától kitöltődnek.
+#    A repó gyökeréből futtasd. Kiírja, mit állított be: nézd át.
+source infra/env.sh
 
-# 6) ADC-belépés (Application Default Credentials). Ezt használja az OpenTofu és a Google
+# 6) Ellenőrzés: eléred a projektet, és be van kapcsolva a számlázás?
+gcloud projects describe "$PROJECT_ID"
+gcloud billing projects describe "$PROJECT_ID"      # a billingEnabled értéke: true legyen
+
+# 7) ADC-belépés (Application Default Credentials). Ezt használja az OpenTofu és a Google
 #    kódkönyvtárak, ha a gépedről futnak. Megnyílik egy böngészőablak, ott jóváhagyod.
 gcloud auth application-default login
 
-# 7) A számlázási és kvótaprojekt beállítása az ADC-hez. Enélkül egyes API-hívások
+# 8) A számlázási és kvótaprojekt beállítása az ADC-hez. Enélkül egyes API-hívások
 #    a "quota project" hiányára panaszkodnak.
-gcloud auth application-default set-quota-project <PROJEKT_ID>
+gcloud auth application-default set-quota-project "$PROJECT_ID"
 
-# 8) Ellenőrzés: kapsz-e tokent az ADC-ből? (Nem ír ki titkot, csak OK-t.)
+# 9) Ellenőrzés: kapsz-e tokent az ADC-ből? (Nem ír ki titkot, csak OK-t.)
 gcloud auth application-default print-access-token > /dev/null && echo "ADC rendben"
 
-# 9) Belépés a GitHub CLI-vel. Megnyílik egy böngészőablak.
+# 10) Belépés a GitHub CLI-vel. Megnyílik egy böngészőablak.
 gh auth login
 gh auth status
 ```
 
-A 2. és az 5. lépésben ellenőrizd, hogy a **megfelelő fiókkal** vagy bejelentkezve. A 6. lépésben is **ugyanazzal a Google-fiókkal** lépj be, mint az 1. lépésben. Több fiók esetén a `gcloud config set account <FIÓK_EMAIL>` vált.
+**Új terminálablakban** (vagy bezárás után) a változók elvesznek: nyiss egy terminált a repó gyökerében, és futtasd újra: `source infra/env.sh`. Ha a `gcloud` alapértelmezett projektje már be van állítva (4. lépés), a `PROJECT_ID`-t nem kell újra megadnod, mert az `env.sh` onnan olvassa ki. A `GITHUB_REPO` a git `origin` távoli címéből jön, ezt sem kell beírnod.
+
+A 2. és a 6. lépésben ellenőrizd, hogy a **megfelelő fiókkal** vagy bejelentkezve. A 7. lépésben is **ugyanazzal a Google-fiókkal** lépj be, mint az 1. lépésben. Több fiók esetén a `gcloud config set account <FIÓK_EMAIL>` vált.
 
 ### 3.2 Mi az ADC, és miért kell külön?
 
-A `gcloud auth login` csak a `gcloud` parancsot jelentkezteti be. A **programok** (köztük az OpenTofu) nem ezt használják, hanem az **ADC**-t (*Application Default Credentials*): egy külön, a gépeden tárolt belépést. Ezért kell a 6. lépés: nélküle a `tofu plan` vagy `tofu apply` hitelesítési hibával áll meg, még akkor is, ha a `gcloud` parancsok működnek.
+A `gcloud auth login` csak a `gcloud` parancsot jelentkezteti be. A **programok** (köztük az OpenTofu) nem ezt használják, hanem az **ADC**-t (*Application Default Credentials*): egy külön, a gépeden tárolt belépést. Ezért kell a 7. lépés: nélküle a `tofu plan` vagy `tofu apply` hitelesítési hibával áll meg, még akkor is, ha a `gcloud` parancsok működnek.
 
 Fontos tudnivaló a bootstrap szkript (4. pont) és az ADC kapcsolatáról:
 
 - A szkript **szolgáltatásfiók-megszemélyesítést** (impersonation) állít be: az ADC-d ezután nem közvetlenül a te fiókodként, hanem az `any-read-tofu-apply` szolgáltatásfiókként dolgozik, a te engedélyeddel. Így az OpenTofu pontosan azokat a jogokat használja, amelyeket a szolgáltatásfióknak szántunk, és a GitHub Actions is ugyanazzal a fiókkal dolgozik.
 - Ehhez a szkript, ha még nincs megszemélyesítő ADC-d, **egy újabb böngészős belépést** kér: `gcloud auth application-default login --impersonate-service-account=<SZOLGÁLTATÁSFIÓK>`. Ezt nem kell kézzel futtatnod, de ha a szkript megáll ezen, tudd, hogy ez a lépés történik.
-- Ha később az ADC lejár (vagy átállítod), a megszemélyesítést bármikor visszaállítja a bootstrap szkript újrafuttatása, vagy kézzel: `gcloud auth application-default login --impersonate-service-account=any-read-tofu-apply@<PROJEKT_ID>.iam.gserviceaccount.com`.
-- A visszaállítás a sima, saját fiókos ADC-re: `gcloud auth application-default revoke`, majd újra a 6. lépés.
+- Ha később az ADC lejár (vagy átállítod), a megszemélyesítést bármikor visszaállítja a bootstrap szkript újrafuttatása, vagy kézzel: `gcloud auth application-default login --impersonate-service-account=any-read-tofu-apply@${PROJECT_ID}.iam.gserviceaccount.com`.
+- A visszaállítás a sima, saját fiókos ADC-re: `gcloud auth application-default revoke`, majd újra a 7. lépés.
 
 ## 4. Első beüzemelés (egyszer)
 
@@ -105,12 +113,12 @@ Fontos tudnivaló a bootstrap szkript (4. pont) és az ADC kapcsolatáról:
 A repó gyökeréből:
 
 ```bash
-./infra/00-remote-state/gcp-any-read-tfstate.sh \
-  --project-id <PROJEKT_ID> \
-  --github-repo <OWNER>/<REPO>
+./infra/00-remote-state/gcp-any-read-tfstate.sh
 ```
 
-Opcionális kapcsolók: `--location <RÉGIÓ>` (alapérték: `europe-west1`), `--bucket-name <NÉV>` (alapérték: `<PROJEKT_ID>-any-read-tfstate`).
+Paraméter nem kell: a szkript a `PROJECT_ID`, `REGION` és `GITHUB_REPO` változókból dolgozik (3. pont, `source infra/env.sh`). Ha a `PROJECT_ID` nincs beállítva, a `gcloud` alapértelmezett projektjét használja, a repót pedig az `origin`-ból olvassa ki.
+
+Ha mégis felül akarod írni valamelyiket, kapcsolókkal megteheted: `--project-id`, `--github-repo`, `--location` (alapérték: `europe-west1`), `--bucket-name` (alapérték: `<PROJEKT_ID>-any-read-tfstate`, a `<PROJEKT_ID>` a projekt azonosítója). A kapcsoló erősebb a változónál.
 
 Mit csinál a szkript, sorban:
 
@@ -167,18 +175,22 @@ cd infra/10-fundamentals
 # Egyszeri előkészítés: add meg, melyik tárolót használja az OpenTofu az állapothoz.
 cp backend.hcl.example backend.hcl
 # Szerkeszd a backend.hcl fájlt: a bucket értéke legyen az állapot-tároló neve
-# (<PROJEKT_ID>-any-read-tfstate, ha nem adtál meg mást). Ez a fájl nincs a gitben.
+# (a projekt azonosítója + "-any-read-tfstate", ha nem adtál meg mást). Ez a fájl nincs a gitben.
 
 tofu init -backend-config=backend.hcl
 
 # Terv: mit fog csinálni? Nem módosít semmit.
-tofu plan -var="project_id=<PROJEKT_ID>"
+# (A projekt és a régió a TF_VAR_project_id és TF_VAR_region változókból jön,
+#  ezeket a "source infra/env.sh" állította be. Nem kell -var.)
+tofu plan
 
 # Végrehajtás: csak ha a tervet jónak találtad.
-tofu apply -var="project_id=<PROJEKT_ID>"
+tofu apply
 ```
 
-Hasznos kapcsolók: `-var="region=<RÉGIÓ>"`, `-var="google_client_id=<KLIENS_ID>"`, `-var="tts_provider=gemini"`.
+Ha az `env.sh`-t nem futtattad ebben a terminálban, a `tofu` rákérdez a `project_id` értékére, vagy hibát ad. Futtasd le (`source ../env.sh` az `infra/10-fundamentals` mappából).
+
+További beállítások kapcsolóval: `-var="google_client_id=<KLIENS_ID>"`, `-var="tts_provider=gemini"`.
 
 A kimeneti értékeket (például a frontend címét) így kérheted le:
 
@@ -187,7 +199,7 @@ tofu output
 tofu output frontend_url
 ```
 
-Ha az ADC-belépés lejárt vagy nem a megfelelő fiókot használja, a `tofu` hitelesítési hibát ad. Ilyenkor futtasd újra a bootstrap szkriptet (idempotens, többször is lefuttatható), vagy: `gcloud auth application-default login --impersonate-service-account=any-read-tofu-apply@<PROJEKT_ID>.iam.gserviceaccount.com`.
+Ha az ADC-belépés lejárt vagy nem a megfelelő fiókot használja, a `tofu` hitelesítési hibát ad. Ilyenkor futtasd újra a bootstrap szkriptet (idempotens, többször is lefuttatható), vagy: `gcloud auth application-default login --impersonate-service-account=any-read-tofu-apply@${PROJECT_ID}.iam.gserviceaccount.com`.
 
 ## 6. A beüzemelés további lépései (sorrend)
 
