@@ -48,7 +48,7 @@ A bejelentkezési parancsok, a bootstrap szkript és a hibaelhárítás részlet
 
 Előfeltétel: egy meglévő GCP projekt számlázással; `gcloud`, `gh`, OpenTofu 1.13.11.
 
-1. **State bucket, service account, GitHub-kapcsolat** (a `dj-spl-monitor` mintája szerint):
+1. **State bucket, service account, GitHub-kapcsolat**:
    ```
    source infra/env.sh
    ./infra/00-remote-state/gcp-any-read-tfstate.sh
