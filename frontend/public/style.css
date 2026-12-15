@@ -20,3 +20,5 @@ li.current { border-color: var(--accent); }
 li .meta { color: #888; font-size: .875rem; }
 #chunk-text.heading { font-weight: 600; font-size: 1.1em; }
 details textarea { width: 100%; font-family: monospace; }
+#signin-button { max-width: 400px; min-height: 44px; }
+#signin-button svg, #signin-button img { max-width: 24px; max-height: 24px; }
