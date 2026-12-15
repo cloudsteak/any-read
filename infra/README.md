@@ -137,7 +137,7 @@ A szkript a `infra/10-fundamentals/backend.hcl` fájlt is **magától létrehozz
 
 ### 4.2 Mit állított be a szkript a GitHubon?
 
-A repó *Settings → Secrets and variables → Actions → Variables* oldalán ezeknek a változóknak kell megjelenniük (az értékeket a szkript tölti ki):
+A repó *Settings > Secrets and variables > Actions > Variables* oldalán ezeknek a változóknak kell megjelenniük (az értékeket a szkript tölti ki):
 
 | Változó | Jelentése |
 |---|---|
@@ -220,4 +220,4 @@ A frontend címét a Cloud Run oldalon, vagy a `tofu output frontend_url` paranc
 ## 8. Törlés és költségek
 
 - Az adatbázis **törlésvédett**, a tároló nem törölhető, amíg tartalmaz adatot. Ez szándékos. A `tofu destroy` ezért nem fut le magától, és ne is használd, amíg nem tudod pontosan, mit veszítesz.
-- A Cloud Run szolgáltatások nulla példányra skálázódnak, ha nem használják őket. Az infrastruktúra állandó költsége kicsi. A hangfelolvasás díja használat szerint keletkezik. Állíts be **költségriasztást** (Google Cloud Console → Billing → Budgets & alerts), mert a regisztráció bárki számára nyitott.
+- A Cloud Run szolgáltatások nulla példányra skálázódnak, ha nem használják őket. Az infrastruktúra állandó költsége kicsi. A hangfelolvasás díja használat szerint keletkezik. Állíts be **költségriasztást** (Google Cloud Console > Billing > Budgets & alerts), mert a regisztráció bárki számára nyitott.
