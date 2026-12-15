@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Any-Read</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/config.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Any-Read</h1>
+    <div id="user" hidden>
+      <span id="user-name"></span>
+      <button id="sign-out" type="button" class="link">Kijelentkezés</button>
+    </div>
+  </header>
+
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <main id="signed-out" hidden>
+    <p>Jelentkezz be, és bármely PDF-et felolvasunk neked magyarul vagy angolul.</p>
+    <div id="signin-button"></div>
+  </main>
+
+  <main id="app" hidden>
+    <section id="player" aria-labelledby="player-title" hidden>
+      <h2 id="player-title"></h2>
+      <p id="player-meta"></p>
+      <p id="chunk-text" lang="hu"></p>
+      <audio id="audio" controls preload="auto"></audio>
+      <div class="row">
+        <button id="prev" type="button">&laquo; Előző rész</button>
+        <button id="next" type="button">Következő rész &raquo;</button>
+        <label>Sebesség
+          <select id="rate">
+            <option value="0.75">0,75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1,25×</option>
+            <option value="1.5">1,5×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section aria-labelledby="upload-title">
+      <h2 id="upload-title">Új PDF</h2>
+      <form id="upload-form">
+        <label>PDF fájl <input id="file" type="file" accept="application/pdf,.pdf" required></label>
+        <label>Felolvasás nyelve
+          <select id="language">
+            <option value="hu">Magyar</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label>Cím (nem kötelező) <input id="title" type="text" maxlength="120"></label>
+        <button id="upload-button" type="submit">Feltöltés</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="library-title">
+      <h2 id="library-title">Könyvtár</h2>
+      <p id="usage"></p>
+      <ul id="library"></ul>
+      <p id="empty" hidden>Még nincs feltöltött dokumentumod.</p>
+    </section>
+  </main>
+</body>
+</html>

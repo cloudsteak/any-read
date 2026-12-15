@@ -1,0 +1,215 @@
+# OpenTofu 1.13.11. Pull requests: fmt, tflint, validate, plan.
+# A push to main (a merge) applies. Authentication is Workload Identity Federation;
+# infra/12-oidc/gcp-github-actions.sh creates the pool and the two service accounts.
+# The plan identity can refresh state. The apply identity is only offered to the
+# GitHub environment "apply", which that script limits to the main branch.
+
+name: Deploy Infrastructure (CI/CD)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/**"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: any-read-infra
+  cancel-in-progress: false
+
+env:
+  TOFU_VERSION: 1.13.11
+  TF_LINT_VERSION: v0.66.0
+
+
+jobs:
+  check:
+    name: Code validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install OpenTofu
+        # opentofu/setup-opentofu v2.0.2
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      - name: Install tflint (Static Code Analysis) 
+        # terraform-linters/setup-tflint v6.3.2
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337
+        with:
+          tflint_version: ${{ env.TF_LINT_VERSION }}
+
+      - name: Format Infrastructure Code (OpenTofu)
+        working-directory: infra/10-fundamentals
+        run: tofu fmt -check -diff -recursive
+
+      - name: Run Static Code Analysis (tflint)
+        working-directory: infra/10-fundamentals
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init
+          tflint --format compact
+
+      - name: Validate Infrastructure Code (OpenTofu)
+        working-directory: infra/10-fundamentals
+        run: |
+          tofu init -backend=false -input=false
+          tofu validate
+
+  plan:
+    name: Plan Infrastructure Changes
+    needs: check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install OpenTofu 1.13.11
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+
+      - name: Require repository variables
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_PLAN_SERVICE_ACCOUNT: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
+          GCP_TF_STATE_BUCKET: ${{ vars.GCP_TF_STATE_BUCKET }}
+        run: |
+          missing=0
+          for name in GCP_PROJECT_ID GCP_WORKLOAD_IDENTITY_PROVIDER GCP_PLAN_SERVICE_ACCOUNT GCP_TF_STATE_BUCKET; do
+            if [ -z "${!name}" ]; then
+              echo "Missing GitHub variable $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Run infra/12-oidc/gcp-github-actions.sh before this check can plan."
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud
+        # google-github-actions/auth v3.0.0
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Run Infrastructure Plan (OpenTofu)
+        working-directory: infra/10-fundamentals
+        env:
+          TF_IN_AUTOMATION: "true"
+          TF_INPUT: "false"
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          GCP_TF_STATE_BUCKET: ${{ vars.GCP_TF_STATE_BUCKET }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
+          TTS_PROVIDER: ${{ vars.TTS_PROVIDER }}
+        run: |
+          set -euo pipefail
+          tofu init -input=false \
+            -backend-config="bucket=${GCP_TF_STATE_BUCKET}" \
+            -backend-config="prefix=any-read/infra"
+          args=(-input=false -lock-timeout=5m -var="project_id=${GCP_PROJECT_ID}")
+          if [ -n "${GCP_REGION}" ]; then
+            args+=(-var="region=${GCP_REGION}")
+          fi
+          args+=(-var="google_client_id=${GOOGLE_OAUTH_CLIENT_ID}")
+          if [ -n "${TTS_PROVIDER}" ]; then
+            args+=(-var="tts_provider=${TTS_PROVIDER}")
+          fi
+          tofu plan "${args[@]}"
+
+  apply:
+    name: Apply Infrastructure Changes
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: apply
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install OpenTofu 1.13.11
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+
+      - name: Require repository variables
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_APPLY_SERVICE_ACCOUNT: ${{ vars.GCP_APPLY_SERVICE_ACCOUNT }}
+          GCP_TF_STATE_BUCKET: ${{ vars.GCP_TF_STATE_BUCKET }}
+        run: |
+          missing=0
+          for name in GCP_PROJECT_ID GCP_WORKLOAD_IDENTITY_PROVIDER GCP_APPLY_SERVICE_ACCOUNT GCP_TF_STATE_BUCKET; do
+            if [ -z "${!name}" ]; then
+              echo "Missing GitHub variable $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Run infra/12-oidc/gcp-github-actions.sh before apply can run."
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_APPLY_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Apply Infrastructure Changes (OpenTofu)
+        working-directory: infra/10-fundamentals
+        env:
+          TF_IN_AUTOMATION: "true"
+          TF_INPUT: "false"
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          GCP_TF_STATE_BUCKET: ${{ vars.GCP_TF_STATE_BUCKET }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
+          TTS_PROVIDER: ${{ vars.TTS_PROVIDER }}
+        run: |
+          set -euo pipefail
+          tofu init -input=false \
+            -backend-config="bucket=${GCP_TF_STATE_BUCKET}" \
+            -backend-config="prefix=any-read/infra"
+          args=(-input=false -lock-timeout=5m -auto-approve -var="project_id=${GCP_PROJECT_ID}")
+          if [ -n "${GCP_REGION}" ]; then
+            args+=(-var="region=${GCP_REGION}")
+          fi
+          args+=(-var="google_client_id=${GOOGLE_OAUTH_CLIENT_ID}")
+          if [ -n "${TTS_PROVIDER}" ]; then
+            args+=(-var="tts_provider=${TTS_PROVIDER}")
+          fi
+          tofu apply "${args[@]}"

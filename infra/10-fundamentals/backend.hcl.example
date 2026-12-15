@@ -1,0 +1,3 @@
+# Copy to backend.hcl (git-ignored) and put your state bucket here.
+bucket = "PROJECT_ID-any-read-tfstate"
+prefix = "any-read/infra"

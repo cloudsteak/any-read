@@ -1,0 +1,12 @@
+{
+  "name": "any-read-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Any-Read web frontend: a tiny static server with runtime configuration. No dependencies.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/server.test.js"
+  }
+}
