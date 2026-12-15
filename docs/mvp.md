@@ -36,9 +36,11 @@ Minden `/v1` hívás `Authorization: Bearer <Google ID token>` fejlécet kér.
 | `GET /healthz` | életjel (nyitott) |
 | `GET /v1/me` | e-mail, mai felhasználás |
 | `GET /v1/documents` | könyvtár, a legutóbb hallgatott elöl |
-| `POST /v1/documents` | PDF feltöltés (`file`, `language`=hu\|en, `title`) |
+| `POST /v1/documents` | PDF feltöltés (`file`, `language`=hu\|en, `title`, `voice`=female\|male) |
+| `PATCH /v1/documents/{id}` | `{voice}`: női/férfi hang váltása (a már lejátszott részeket másik hangon újra generálja) |
+| `GET` · `PUT /v1/glossary` | a saját kiejtési szótár (`{entries: {szó: kiejtés}}`, legfeljebb 500 bejegyzés) |
 | `GET /v1/documents/{id}` · `DELETE` | lekérés, törlés (szöveg, hang, metaadat) |
-| `GET /v1/documents/{id}/chunks/{n}` | a rész szövege |
+| `GET /v1/documents/{id}/chunks/{n}` | a rész szövege, fajtája (`heading`\|`paragraph`) és `pause_ms` (a lejátszó ennyit vár a következő rész előtt) |
 | `GET /v1/documents/{id}/chunks/{n}/audio` | a rész hangja (első kérésre generálja, utána gyorsítótár) |
 | `PUT /v1/documents/{id}/progress` | `{chunk, position_s}` mentése |
 
@@ -73,11 +75,11 @@ cd frontend && npm test
 
 ## Ellenőrzött és nem ellenőrzött
 
-**Lefutott:** a backend 36 egységtesztje (hitelesítés, tenant-elválasztás, feltöltés, gyorsítótár, napi keret, haladás, szövegdarabolás); a frontend szerver tesztjei; az OpenTofu `fmt` és `validate`; a három workflow YAML-je betölthető; egy valódi böngészős végponttól végpontig teszt (feltöltés > lejátszás > újratöltés után ugyanazon a másodpercen folytatja; másik tenant üres könyvtárat lát), a Google bejelentkezés **stubolva**, a hang generált tesztjel.
+**Lefutott:** a backend 56 egységtesztje (hitelesítés, tenant-elválasztás, feltöltés, gyorsítótár, napi keret, haladás, szövegdarabolás); a frontend szerver tesztjei; az OpenTofu `fmt` és `validate`; a három workflow YAML-je betölthető; egy valódi böngészős végponttól végpontig teszt (feltöltés > lejátszás > újratöltés után ugyanazon a másodpercen folytatja; másik tenant üres könyvtárat lát), a Google bejelentkezés **stubolva**, a hang generált tesztjel.
 
 **Nem futott le, mert nincs hozzá GCP-hozzáférés ebben a környezetben:**
 - Valódi Google ID token ellenőrzés, Firestore, Cloud Storage, `tofu plan/apply`, a workflow-k, a Cloud Run telepítés.
-- **A Chirp 3 HD hívás.** A hangnevek (`hu-HU-Chirp3-HD-Aoede`, `en-US-Chirp3-HD-Aoede`) feltételezések: ellenőrizd a hivatalos hanglistán, és szükség esetén állítsd `VOICE_HU` / `VOICE_EN` környezeti változóval. Az MP3 kimenet és a 3000 bájtos darabméret szintén ellenőrizendő (`MAX_CHUNK_BYTES`).
+- **A Chirp 3 HD hívás.** A hangnevek (`hu-HU-Chirp3-HD-Aoede`, `en-US-Chirp3-HD-Aoede`) feltételezések: ellenőrizd a hivatalos hanglistán, és szükség esetén állítsd `VOICE_HU` / `VOICE_EN` környezeti változóval. A férfi hang alapértelmezése `Charon`; mindkettő felülírható: `VOICE_HU_FEMALE`, `VOICE_HU_MALE`, `VOICE_EN_FEMALE`, `VOICE_EN_MALE` (Gemini: `GEMINI_VOICE_FEMALE`, `GEMINI_VOICE_MALE`). Az MP3 kimenet és az 1200 bájtos darabméret szintén ellenőrizendő (`MAX_CHUNK_BYTES`).
 - **A Gemini adapter** (`tts_provider = "gemini"` a `config.auto.tfvars` fájlban): a magyar támogatás nem igazolt.
 - **Az OAuth jelenleg Testing állapotú:** csak a felvett tesztfelhasználók léphetnek be, nyitott regisztráció (bárki) még nincs. Az éles állapotra (*Publish app*) váltás a Google oldalán egy kattintás. Az alkalmazás megjelenítése `run.app` címen: ha a Google éles állapotban hitelesített domaint kér, kell egy saját domain a frontend elé (`extra_allowed_origins` változó).
 
@@ -87,4 +89,12 @@ cd frontend && npm test
 - A Google ID token 1 órás; lejárat után újra be kell jelentkezni (nincs frissítő token). A lejátszás közben letöltött rész tovább szól.
 - Ugyanazt a részt egy példányon belül csak egyszer generálja, több példány között ritkán kétszer is.
 - A napi keret tenantonként van, globális plafon nincs: a nyitott regisztráció miatt tarts költségriasztást, és szükség esetén csökkentsd a `daily_char_limit` változót.
-- Hangsúly és szereplők nincsenek, a szöveg tisztítása egyszerű (fejléc/lábléc, lábjegyzet kezelése nincs).
+- Szereplők nincsenek, a szöveg tisztítása egyszerű (fejléc/lábléc, lábjegyzet kezelése nincs).
+- A szakszó-kiejtés szabályalapú: beépített szótár (IT, AI, API, CPU… és sok angol szó) plusz a saját szótár. Ami nincs benne, azt a magyar hang magyarosan olvassa; később LLM-es (Gemini Flash) címkézés bővítheti.
+
+## Hangsúly, tempó, kiejtés
+
+- **Tagolás:** a feltöltéskor a szöveg szerkezet szerint darabolódik (`chunker.py`): a címsor külön rész hosszabb szünettel, a bekezdések nem olvadnak össze, a rövidítés (pl., stb., e.g.) után nem vágja a mondatot. Az új darabméret kisebb (1200 bájt), így természetesebb a ritmus. A korábban feltöltött dokumentumok is működnek, de az új tagolás érdekében töltsd fel újra őket.
+- **Kiejtés:** felolvasás előtt a szöveg átíródik (`speech.py`, `lexicon.py`): magyar dokumentumban az `IT` > „ájtí”, az `IT-ben` > „ájtí-ben”, a `pl.` > „például”. A képernyőn az eredeti szöveg marad. A hang gyorsítótár kulcsa tartalmazza a kimondott szöveget, ezért a szótár módosítása után újragenerálódik.
+- **Hang:** női/férfi, dokumentumonként, feltöltéskor és a lejátszóban váltható.
+- **Ami a modelltől függ:** a valódi hangsúly (mondatmelódia, kiemelés) a modell képessége. A Chirp 3 HD szövegből dolgozik, kézi hangsúlyozást nem kapunk. A Gemini adapter „hangoskönyv-mesélő” stílusutasítást kap (`GEMINI_STYLE`), érdemes kipróbálni `tts_provider = "gemini"` beállítással, és fülre összehasonlítani.
