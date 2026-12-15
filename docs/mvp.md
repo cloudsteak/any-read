@@ -14,8 +14,8 @@ Frontend (Cloud Run, kis Node szerver)                    │      │          
 | Réteg | Mi | Hol |
 |---|---|---|
 | Frontend | vanilla JS, build nélkül; `server.js` szolgálja ki és futásidőben adja a `/config.js`-t (API URL, Google kliensazonosító). Nincs nginx. | `frontend/` |
-| Backend | FastAPI: token ellenőrzés, PDF → szöveg → részek, hang előállítás gyorsítótárral, haladás | `backend/` |
-| Modell | Chirp 3 HD (alap), Gemini TTS Vertex AI-n (`TTS_PROVIDER=gemini`) | `backend/app/tts/` |
+| Backend | FastAPI: token ellenőrzés, PDF > szöveg > részek, hang előállítás gyorsítótárral, haladás | `backend/` |
+| Modell | Chirp 3 HD (alap), Gemini TTS Vertex AI-n (`tts_provider = "gemini"` a `config.auto.tfvars` fájlban) | `backend/app/tts/` |
 | Infra | OpenTofu, GCS remote state, Workload Identity Federation (kulcs nélkül) | `infra/` |
 | CI/CD | három workflow: infra, backend, frontend | `.github/workflows/` |
 
@@ -48,21 +48,22 @@ A bejelentkezési parancsok, a bootstrap szkript és a hibaelhárítás részlet
 
 Előfeltétel: egy meglévő GCP projekt számlázással; `gcloud`, `gh`, OpenTofu 1.13.11.
 
-1. **State bucket, service account, GitHub-kapcsolat** (a `dj-spl-monitor` mintája szerint):
+1. **State bucket, service account, GitHub-kapcsolat**:
    ```
    source infra/env.sh
    ./infra/00-remote-state/gcp-any-read-tfstate.sh
    ```
    Ez létrehozza a state bucketet és az `any-read-tofu-apply` fiókot, majd futtatja a `12-oidc` szkriptet: Workload Identity pool, plan/apply fiók, a GitHub változók (`GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_PLAN_SERVICE_ACCOUNT`, `GCP_APPLY_SERVICE_ACCOUNT`, `GCP_TF_STATE_BUCKET`, `GCP_REGION`) és az `apply` GitHub environment (csak `main`).
-2. **Infra:** merge `main`-re, vagy Actions → „Deploy Infrastructure” → Run workflow. Ez létrehozza az Artifact Registry-t, a bucketet, a Firestore adatbázist, a két Cloud Run szolgáltatást és a service accountokat. Az első revízió egy üres „hello” kép; a valódi képet a következő lépés tölti fel.
-3. **Google OAuth – kézi lépések** (ezt az OpenTofu nem tudja létrehozni):
-   1. Google Cloud Console → *APIs & Services* → *OAuth consent screen* (*Google Auth platform*). Felhasználó típus: **External**. Töltsd ki az alkalmazás nevét és az elérhetőségi e-mailt.
-   2. Scope-ok: csak `openid`, `email`, `profile`. Ezek nem érzékenyek, ezért **nincs szükség Google ellenőrzésre**.
-   3. **Publishing status: *In production*** (*Publish app*). Ettől lesz éles: nem tesztfelhasználók, bárki bejelentkezhet. Tesztmódban csak a felsorolt tesztfelhasználók léphetnének be.
-   4. *Credentials* → *Create credentials* → *OAuth client ID* → **Web application**. *Authorized JavaScript origins*: a frontend címe (`tofu output frontend_url`, vagy `https://any-read-frontend-<PROJEKTSZÁM>.<RÉGIÓ>.run.app`). Redirect URI nem kell.
-   5. A kapott **Client ID**-t (nem titok) add meg GitHub változóként: `GOOGLE_OAUTH_CLIENT_ID`. Utána futtasd újra az infra workflow-t, hogy a két szolgáltatás megkapja.
-4. **Alkalmazás telepítése:** Actions → „Deploy backend” és „Deploy frontend” → Run workflow (később `backend/**` vagy `frontend/**` módosítása `main`-en automatikusan telepít).
-5. **Opcionális változók:** `TTS_PROVIDER` (`chirp3hd` vagy `gemini`). Költségriasztás: állíts be GCP Budget alertet a projekten.
+2. **Infra:** merge `main`-re, az infra workflow magától lefut. Ez létrehozza az Artifact Registry-t, a bucketet, a Firestore adatbázist, a két Cloud Run szolgáltatást és a service accountokat. Az első revízió egy üres „hello” kép; a valódi képet a következő lépés tölti fel.
+3. **Google OAuth (egyszeri, kézi, mert a Google nem ad rá API-t).** Google Cloud Console > **Google Auth platform** (régebbi nevén *APIs & Services > OAuth consent screen* és *Credentials*). Közvetlenül: `https://console.cloud.google.com/auth/overview?project=<PROJEKT_ID>`.
+   1. **Overview** > *Get started*: alkalmazás neve, támogatási e-mail, **Audience: External**, kapcsolattartó e-mail, *Create*.
+   2. **Audience**: egyelőre maradjon a **Testing** állapot. Ilyenkor **csak a tesztfelhasználók** tudnak bejelentkezni (legfeljebb 100 fő): add fel őket az *Audience > Test users > Add users* alatt, a saját Google-fiókodat is. Mindenki más a bejelentkezésnél elutasítást kap.
+      Későbbi éles indításhoz (bárki regisztrálhat) ugyanitt a *Publish app* gomb kell, **kódot vagy konfigurációt nem kell módosítani**. A `openid`, `email`, `profile` scope-ok nem érzékenyek, ezért Google-ellenőrzés nem szükséges.
+   3. **Data Access**: csak `openid`, `email`, `profile` scope. Ezek nem érzékenyek, ezért **nincs szükség Google ellenőrzésre**.
+   4. **Clients** (`https://console.cloud.google.com/auth/clients?project=<PROJEKT_ID>`) > *Create client* > **Web application**. *Authorized JavaScript origins*: a frontend címe (`gcloud run services describe any-read-frontend --region "$REGION" --format='value(status.url)'`). Redirect URI nem kell.
+   5. A kapott **Client ID**-t (nem titok, a client secret nem kell) írd be az `infra/10-fundamentals/config.auto.tfvars` fájl `google_client_id` sorába, és merge-eld `main`-re: az infra workflow beállítja a két szolgáltatásban.
+4. **Alkalmazás telepítése:** automatikus. A „Deploy backend” és a „Deploy frontend” workflow lefut minden sikeres infra-futás után, és minden `backend/**` vagy `frontend/**` módosításra a `main`-en. Kézzel semmit nem kell indítani.
+5. **Hangmodell:** a `config.auto.tfvars` fájl `tts_provider` sora (`chirp3hd` vagy `gemini`). Költségriasztás: állíts be GCP Budget alertet a projekten.
 
 Helyi ellenőrzés:
 ```
@@ -72,13 +73,13 @@ cd frontend && npm test
 
 ## Ellenőrzött és nem ellenőrzött
 
-**Lefutott:** a backend 36 egységtesztje (hitelesítés, tenant-elválasztás, feltöltés, gyorsítótár, napi keret, haladás, szövegdarabolás); a frontend szerver tesztjei; az OpenTofu `fmt` és `validate`; a három workflow YAML-je betölthető; egy valódi böngészős végponttól végpontig teszt (feltöltés → lejátszás → újratöltés után ugyanazon a másodpercen folytatja; másik tenant üres könyvtárat lát), a Google bejelentkezés **stubolva**, a hang generált tesztjel.
+**Lefutott:** a backend 36 egységtesztje (hitelesítés, tenant-elválasztás, feltöltés, gyorsítótár, napi keret, haladás, szövegdarabolás); a frontend szerver tesztjei; az OpenTofu `fmt` és `validate`; a három workflow YAML-je betölthető; egy valódi böngészős végponttól végpontig teszt (feltöltés > lejátszás > újratöltés után ugyanazon a másodpercen folytatja; másik tenant üres könyvtárat lát), a Google bejelentkezés **stubolva**, a hang generált tesztjel.
 
 **Nem futott le, mert nincs hozzá GCP-hozzáférés ebben a környezetben:**
 - Valódi Google ID token ellenőrzés, Firestore, Cloud Storage, `tofu plan/apply`, a workflow-k, a Cloud Run telepítés.
 - **A Chirp 3 HD hívás.** A hangnevek (`hu-HU-Chirp3-HD-Aoede`, `en-US-Chirp3-HD-Aoede`) feltételezések: ellenőrizd a hivatalos hanglistán, és szükség esetén állítsd `VOICE_HU` / `VOICE_EN` környezeti változóval. Az MP3 kimenet és a 3000 bájtos darabméret szintén ellenőrizendő (`MAX_CHUNK_BYTES`).
-- **A Gemini adapter** (`TTS_PROVIDER=gemini`): a magyar támogatás nem igazolt.
-- Az OAuth „In production” állapot és az alkalmazás megjelenítése `run.app` címen: ha a Google a megjelenítéshez hitelesített domaint kér, kell egy saját domain a frontend elé (`extra_allowed_origins` változó).
+- **A Gemini adapter** (`tts_provider = "gemini"` a `config.auto.tfvars` fájlban): a magyar támogatás nem igazolt.
+- **Az OAuth jelenleg Testing állapotú:** csak a felvett tesztfelhasználók léphetnek be, nyitott regisztráció (bárki) még nincs. Az éles állapotra (*Publish app*) váltás a Google oldalán egy kattintás. Az alkalmazás megjelenítése `run.app` címen: ha a Google éles állapotban hitelesített domaint kér, kell egy saját domain a frontend elé (`extra_allowed_origins` változó).
 
 ## Ismert korlátok
 

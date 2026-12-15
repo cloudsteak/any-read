@@ -137,7 +137,7 @@ A szkript a `infra/10-fundamentals/backend.hcl` fájlt is **magától létrehozz
 
 ### 4.2 Mit állított be a szkript a GitHubon?
 
-A repó *Settings → Secrets and variables → Actions → Variables* oldalán ezeknek a változóknak kell megjelenniük (az értékeket a szkript tölti ki):
+A repó *Settings > Secrets and variables > Actions > Variables* oldalán ezeknek a változóknak kell megjelenniük (az értékeket a szkript tölti ki):
 
 | Változó | Jelentése |
 |---|---|
@@ -148,12 +148,7 @@ A repó *Settings → Secrets and variables → Actions → Variables* oldalán 
 | `GCP_PLAN_SERVICE_ACCOUNT` | a csak olvasó (plan) fiók |
 | `GCP_APPLY_SERVICE_ACCOUNT` | a módosító (apply) fiók |
 
-Később te adod hozzá kézzel:
-
-| Változó | Jelentése |
-|---|---|
-| `GOOGLE_OAUTH_CLIENT_ID` | a Google bejelentkezés kliensazonosítója (nem titok, lásd `docs/mvp.md`) |
-| `TTS_PROVIDER` | nem kötelező: `chirp3hd` (alap) vagy `gemini` |
+Más változót nem kell beállítanod: a többi beállítás (Google kliensazonosító, hangmodell) a kódban él, az `infra/10-fundamentals/config.auto.tfvars` fájlban.
 
 Titkos kulcsot sehová nem kell felvenned.
 
@@ -163,7 +158,7 @@ Titkos kulcsot sehová nem kell felvenned.
 
 1. Módosítás után nyiss **pull requestet** a `main` ágra. A GitHub Actions lefuttat egy **plan**-t: megmutatja, mit változtatna az infrastruktúrán, **de nem módosít semmit**. Nézd át a kimenetét.
 2. Ha rendben van, **merge-eld** a `main`-be. Ekkor az **apply** lefut, és ténylegesen létrehozza vagy módosítja az erőforrásokat.
-3. Az első alkalommal az Actions fülön (*Deploy Infrastructure → Run workflow*) kézzel is elindíthatod.
+3. Az alkalmazás (backend és frontend) **magától települ**: minden sikeres infra-futás után, és minden `backend/` vagy `frontend/` módosításkor. Semmit nem kell kézzel elindítani.
 
 A workflow csak akkor indul, ha az `infra/` mappában vagy a `.github/workflows/` mappában változott valami.
 
@@ -199,14 +194,15 @@ tofu output frontend_url
 
 Ha az ADC-belépés lejárt, vagy a `tofu` hitelesítési hibát ad, futtasd újra a bootstrap szkriptet. Többször is lefuttatható, és magától rendbe teszi a belépést.
 
-## 6. A beüzemelés további lépései (sorrend)
+## 6. A beüzemelés sorrendje
 
-1. **Infrastruktúra létrehozása** (5.1 vagy 5.2). Ekkor a két Cloud Run szolgáltatás még egy üres „hello” image-et futtat.
-2. **Google bejelentkezés beállítása** (kézi lépések a Google Cloud Console-ban, lásd `docs/mvp.md` „Google OAuth” rész). A kapott kliensazonosítót add meg a `GOOGLE_OAUTH_CLIENT_ID` GitHub változóban, majd indítsd újra az infra workflow-t.
-3. **Az alkalmazás telepítése:** Actions → *Deploy backend* és *Deploy frontend* → *Run workflow*. Ezek építik meg az image-eket, és állítják rá a szolgáltatásokat.
-4. A frontend címe: `tofu output frontend_url`, vagy a Cloud Run oldalán a szolgáltatás URL-je.
+Minden automatikus, egyetlen kivétellel (lásd a 2. pontot):
 
-Ettől kezdve az alkalmazás módosítása (a `backend/` vagy a `frontend/` mappa) a `main`-re kerülve automatikusan telepít.
+1. **Merge a `main`-be.** Az infra workflow létrehozza az erőforrásokat (a két Cloud Run szolgáltatás először üres „hello” image-et kap).
+2. **Google bejelentkezés (egyszeri, a Google miatt kézi).** A Google külső alkalmazásokhoz nem ad API-t az OAuth képernyő és a kliens létrehozására, ezért ezt csak a Google Cloud Console-ban lehet megtenni (lásd `docs/mvp.md`, „Google OAuth”). A kapott kliensazonosítót (nem titok) írd be az `infra/10-fundamentals/config.auto.tfvars` fájl `google_client_id` sorába, és merge-eld a `main`-be: az infra workflow beállítja a két szolgáltatásban.
+3. **Az alkalmazás telepítése magától történik:** minden sikeres infra-futás után a *Deploy backend* és a *Deploy frontend* workflow is lefut az aktuális kóddal, az image-eket megépíti, és ráállítja a szolgáltatásokra.
+
+A frontend címét a Cloud Run oldalon, vagy a `tofu output frontend_url` parancsból tudod meg. Ezt kell felvenned az OAuth kliens „Authorized JavaScript origins” listájába.
 
 ## 7. Gyakori hibák
 
@@ -219,9 +215,9 @@ Ettől kezdve az alkalmazás módosítása (a `backend/` vagy a `frontend/` mapp
 | `gh` hibák (`Could not create the apply environment`) | A GitHub-fiókodnak adminisztrátori joga kell a repón. Ellenőrizd: `gh auth status`. |
 | `Error acquiring the state lock` | Egy másik futás fogja az állapotot, vagy egy korábbi megszakadt. Várj, majd próbáld újra. Csak akkor oldd fel kézzel (`tofu force-unlock <AZONOSÍTÓ>`), ha biztos vagy benne, hogy semmi nem fut. |
 | `Policy … allUsers` / nem lehet nyilvánossá tenni a Cloud Run-t | Szervezeti szabály tiltja a nyilvános elérést. Az alkalmazás böngészőből nyilvánosan éri el a szolgáltatásokat, ehhez a szabályt a szervezet adminjával kell módosítani. |
-| A bejelentkezés gombra nem történik semmi | A `GOOGLE_OAUTH_CLIENT_ID` hiányzik, vagy a frontend címe nincs felvéve az OAuth kliens „Authorized JavaScript origins” listájában. |
+| A bejelentkezés gombra nem történik semmi | A `google_client_id` üres a `config.auto.tfvars` fájlban, vagy a frontend címe nincs felvéve az OAuth kliens „Authorized JavaScript origins” listájában. |
 
 ## 8. Törlés és költségek
 
 - Az adatbázis **törlésvédett**, a tároló nem törölhető, amíg tartalmaz adatot. Ez szándékos. A `tofu destroy` ezért nem fut le magától, és ne is használd, amíg nem tudod pontosan, mit veszítesz.
-- A Cloud Run szolgáltatások nulla példányra skálázódnak, ha nem használják őket. Az infrastruktúra állandó költsége kicsi. A hangfelolvasás díja használat szerint keletkezik. Állíts be **költségriasztást** (Google Cloud Console → Billing → Budgets & alerts), mert a regisztráció bárki számára nyitott.
+- A Cloud Run szolgáltatások nulla példányra skálázódnak, ha nem használják őket. Az infrastruktúra állandó költsége kicsi. A hangfelolvasás díja használat szerint keletkezik. Állíts be **költségriasztást** (Google Cloud Console > Billing > Budgets & alerts), mert a regisztráció bárki számára nyitott.

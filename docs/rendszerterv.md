@@ -82,7 +82,7 @@ flowchart TB
 | **PWA kliens** | feltöltés/URL beküldés, könyvtár, lejátszó (MediaSession), haladás, mondatkövetés | SvelteKit vagy Next.js; offline a Service Workerrel |
 | **Android** | 1. lépés: PWA/TWA csomag; 2. lépés: natív Media3 lejátszó, ha a háttérlejátszás/offline igényli | ugyanaz az API |
 | **API** | auth, CRUD, jelölések, haladás, kvóta ellenőrzés, aláírt URL-ek kiadása | állapotmentes, Cloud Run; Python (FastAPI) |
-| **Ingestion** | formátum felismerés, szöveg és szerkezet kinyerése | PyMuPDF/pdfplumber, ebooklib, trafilatura; szkennelt PDF → Document AI |
+| **Ingestion** | formátum felismerés, szöveg és szerkezet kinyerése | PyMuPDF/pdfplumber, ebooklib, trafilatura; szkennelt PDF > Document AI |
 | **Text pipeline** | tisztítás, nyelvdetektálás, normalizálás, fejezet/chunk bontás, opcionális LLM-annotáció | a kimenet a TTS bemenete: szegmenslista |
 | **TTS orchestrator** | cache keresés, szolgáltató kiválasztás, szintézis, újrapróbálás, költség naplózás | itt van a "modellfüggetlenség" |
 | **Post-processing** | szünetek, hangerő-normalizálás, szegmensek összefűzése, Opus/AAC | ffmpeg konténerben |
@@ -166,14 +166,14 @@ A **cacheKey** biztosítja a megosztott cache-t: ha két felhasználó ugyanazt 
 
 Közös interfész, szolgáltatónként egy adapter:
 
-- `synthesize(szöveg, nyelv, hang, stílus) → hang + hossz`
+- `synthesize(szöveg, nyelv, hang, stílus) > hang + hossz`
 - `capabilities()`: támogatott nyelvek, max bemenet (karakter/token), SSML támogatás, stílus-prompt támogatás, streaming, ár (karakter vagy token)
 - `estimateCost(szöveg)`: a főkönyvhöz és az előzetes költségbecsléshez
 
 **Útválasztási szabályok (konfigurálható, nem kódolt):**
-1. Nyelv + csomag szintje → jelölt modellek listája (a Fázis 0 eredménye tölti fel).
-2. Nem támogatott nyelv/hossz → következő jelölt.
-3. Szolgáltatói hiba, kvóta vagy túl lassú válasz → tartalék (fallback) modell.
+1. Nyelv + csomag szintje > jelölt modellek listája (a Fázis 0 eredménye tölti fel).
+2. Nem támogatott nyelv/hossz > következő jelölt.
+3. Szolgáltatói hiba, kvóta vagy túl lassú válasz > tartalék (fallback) modell.
 4. A bejövő szegmens mérete mindig a modell limitje alatt marad; a darabolás az orchestratorban történik.
 
 **Konzisztencia hosszú szövegnél:** minden szegmens ugyanazt a hangot és stílus-promptot kapja, a Gemini esetén az előző szegmens utolsó mondatát is kontextusként. Erről a Fázis 0 teszt dönt (10 perces folyamatos minta).
@@ -236,7 +236,7 @@ Közös interfész, szolgáltatónként egy adapter:
 ## 14. Megvalósítási sorrend (az architektúra szerint)
 
 1. Fázis 0: modellteszt, TTS adapter interfész (itt még csak szkriptek).
-2. Fázis 1: Ingestion (EPUB, URL) → Text pipeline → Orchestrator → Storage → egyszerű lejátszó. Végponttól végpontig működő "vékony szelet".
+2. Fázis 1: Ingestion (EPUB, URL) > Text pipeline > Orchestrator > Storage > egyszerű lejátszó. Végponttól végpontig működő "vékony szelet".
 3. Fázis 2: PDF/OCR, QA kapu, kvóta és főkönyv, auth.
 4. Fázis 3: Android, offline, előretekintés finomhangolása.
 5. Fázis 4: prémium modell, kiejtés-szótár, számlázás.

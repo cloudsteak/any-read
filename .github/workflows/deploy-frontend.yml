@@ -5,8 +5,15 @@
 
 name: Deploy frontend
 
+# Runs on its own: on a merge to main that changes frontend/, and again after every
+# successful infrastructure run (so the first deploy follows the first apply, and the
+# service always ends up on the current code). workflow_dispatch is only a manual escape hatch.
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Deploy Infrastructure (CI/CD)"]
+    types: [completed]
+    branches: [main]
   pull_request:
     branches: [main]
     paths:
@@ -27,6 +34,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     name: Frontend tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -34,6 +42,8 @@ jobs:
       - name: Checkout
         # actions/checkout v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Run the frontend tests
         # Node comes preinstalled on the runner image. The frontend has no dependencies.
@@ -45,7 +55,7 @@ jobs:
   deploy:
     name: Publish image to Cloud Run
     needs: test
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: apply
@@ -55,6 +65,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Require repository variables
         env:
@@ -89,11 +101,12 @@ jobs:
 
       - name: Build and publish the image
         env:
+          IMAGE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           GCP_REGION: ${{ vars.GCP_REGION }}
         run: |
           set -euo pipefail
-          image="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/any-read/frontend:${GITHUB_SHA}"
+          image="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/any-read/frontend:${IMAGE_SHA}"
           gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
           docker build --tag "${image}" frontend
           docker push "${image}"

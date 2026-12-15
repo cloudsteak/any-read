@@ -6,15 +6,15 @@
 
 **Erősségek**
 - Valós igény, és a TTS minősége 2025–26-ra elérte a "hallgatható hangoskönyv" szintet.
-- A költség tartalmanként (nem hallgatásonként) keletkezik: egyszer legyártott fejezet korlátlanul újrahallgatható → cache-elhető.
-- Web → PWA → Android út természetes, a backend újrahasznosítható.
+- A költség tartalmanként (nem hallgatásonként) keletkezik: egyszer legyártott fejezet korlátlanul újrahallgatható > cache-elhető.
+- Web > PWA > Android út természetes, a backend újrahasznosítható.
 
 **Kockázatok (fontossági sorrendben)**
 1. **Magyar minőség.** Ez dönti el a projektet. A Gemini TTS indulásakor a támogatott nyelvlista nem tartalmazta a magyart; a jelenlegi állapot ellenőrizendő. A Chirp 3 HD-nál a `hu-HU` hivatalosan GA.
 2. **"Mint egy valódi ember" ≠ egyetlen modell.** A hangsúlyt, párbeszédet, tempót nagyrészt az előfeldolgozás (szövegtisztítás, tagolás, kontextus) adja, nem csak a modell.
 3. **LLM-alapú TTS (Gemini) kockázata:** szót kihagyhat/hozzáadhat, hosszú szövegnél a hang/hangulat elcsúszhat, a bemenet hossza korlátos. Kötelező chunkolás + automatikus ellenőrzés (ASR visszaolvasás, WER).
 4. **Jog:** felhasználói feltöltés magánhasználatra kezelhető, de DRM-es epub-ot nem szabad feltörni, nyilvános megosztás/katalógus szerzői jogi kérdés. Weboldalaknál a ToS/robots figyelembe veendő. Javaslat: csak a saját felhasználó saját példányára generálunk, nincs megosztott katalógus (kivéve public domain).
-5. **PDF-ek minősége:** oszlopok, lábjegyzetek, fejléc/lábléc, szkennelt oldalak → ez a második legnagyobb "rejtett" munka.
+5. **PDF-ek minősége:** oszlopok, lábjegyzetek, fejléc/lábléc, szkennelt oldalak > ez a második legnagyobb "rejtett" munka.
 6. **Preview modellek ára/elérhetősége változik** (lásd 3. pont, 2027-es áremelés).
 
 **Javaslat:** hibrid stratégia. Alapértelmezett: Chirp 3 HD (stabil, kiszámítható, karakteralapú ár). "Prémium/expresszív" szint: Gemini TTS, ha a magyar POC-n megfelel.
@@ -24,17 +24,17 @@
 ### 2.1 Architektúra (GCP)
 Részletes rendszerterv (komponensek, adatfolyam, adatmodell, állapotgép, kvóta, biztonság): **[rendszerterv.md](rendszerterv.md)**.
 
-Rövid összefoglaló: PWA kliens → Cloud Run API → Pub/Sub/Cloud Tasks → worker-ek (ingestion, text pipeline, TTS orchestrator, post-processing, QA) → Cloud Storage + Firestore, TTS szolgáltatók adapter mögött.
+Rövid összefoglaló: PWA kliens > Cloud Run API > Pub/Sub/Cloud Tasks > worker-ek (ingestion, text pipeline, TTS orchestrator, post-processing, QA) > Cloud Storage + Firestore, TTS szolgáltatók adapter mögött.
 
 ### 2.2 Szövegfeldolgozó pipeline
 1. **Betöltés:** PDF (PyMuPDF/pdfplumber, szkennelthez Document AI OCR), EPUB (ebooklib – a szerkezet már fejezetekre bontott), web (trafilatura/readability).
 2. **Tisztítás:** fejléc/lábléc, oldalszám, lábjegyzet, elválasztás, törött sorok eltávolítása.
-3. **Nyelvdetektálás** bekezdés/mondat szinten (kevert HU/EN szöveg → nyelvenként a megfelelő hang).
+3. **Nyelvdetektálás** bekezdés/mondat szinten (kevert HU/EN szöveg > nyelvenként a megfelelő hang).
 4. **Szövegnormalizálás:** számok, dátumok, rövidítések, magyar ragozott számok/sorszámok, római számok, idegen nevek kiejtésszótára (felhasználói/szerzői felülírás).
-5. **Tagolás:** fejezet → bekezdés → mondathatáron chunk (méret a választott modell limitje szerint), előző chunk kontextusával a folytonosságért.
+5. **Tagolás:** fejezet > bekezdés > mondathatáron chunk (méret a választott modell limitje szerint), előző chunk kontextusával a folytonosságért.
 6. **Opcionális LLM-annotáció** (Gemini Flash): beszélő/idézet felismerés, hangulatjelzés, stílusutasítás chunkonként (Gemini TTS-hez), SSML/szünetek (Chirp-höz).
-7. **Szintézis → utófeldolgozás:** hangerő-normalizálás, szünetek, összefűzés, Opus/AAC kódolás, mondat-időbélyegek.
-8. **Minőségkapu:** ASR visszaolvasás (STT) → WER küszöb; hibás chunk újragenerálás.
+7. **Szintézis > utófeldolgozás:** hangerő-normalizálás, szünetek, összefűzés, Opus/AAC kódolás, mondat-időbélyegek.
+8. **Minőségkapu:** ASR visszaolvasás (STT) > WER küszöb; hibás chunk újragenerálás.
 9. **Cache:** kulcs = hash(szöveg, nyelv, hang, modell, verzió). Azonos tartalom soha nem szintetizálódik kétszer.
 
 ### 2.3 Ütemezés
@@ -66,11 +66,11 @@ Megjegyzés: a "GCP Enterprise agent platform" alatt a Vertex AI + Cloud TTS (Mo
 - **Tesztkorpusz:** ~20 részlet HU és EN: elbeszélés, párbeszéd, számok/dátumok, idegen nevek, versek, szakszöveg, hosszú (10 perces) folyamatos rész.
 - **Jelöltek:** Chirp 3 HD (több hang), Gemini 2.5 Flash TTS, 2.5 Pro TTS, Gemini 3.x Flash TTS preview. Opcionális külső viszonyítás (Azure hu-HU, ElevenLabs) csak mércének.
 - **Mérőszámok:** vak hallgatási pontozás (MOS 1–5, 5+ hallgató, ebből anyanyelvi magyar), kiejtési hibák száma, WER (ASR visszaolvasás), hangkonzisztencia 10 perc alatt, késleltetés/valós idejű faktor, költség/óra.
-- **Döntési kapu:** magyar minőség ≥ elfogadási küszöb → melyik modell melyik szintre kerül.
+- **Döntési kapu:** magyar minőség ≥ elfogadási küszöb > melyik modell melyik szintre kerül.
 
 ## 5. Költségszámítás
 
-A költség három rétegből áll, ebben a sorrendben érdemes olvasni: **(A) egységár** → **(B) felhasználói profil** → **(C) fix infra** → **(D) összeg**.
+A költség három rétegből áll, ebben a sorrendben érdemes olvasni: **(A) egységár** > **(B) felhasználói profil** > **(C) fix infra** > **(D) összeg**.
 
 ### 5.0 Átváltások
 - 1 óra hang ≈ 9 000 szó ≈ **55 600 karakter** (HU ~62 000).
