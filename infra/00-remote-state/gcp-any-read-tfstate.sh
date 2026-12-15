@@ -183,8 +183,10 @@ gcloud storage buckets update "gs://${BUCKET_NAME}" --public-access-prevention
 tofu_account_id="any-read-tofu-apply"
 tofu_email="${tofu_account_id}@${PROJECT_ID}.iam.gserviceaccount.com"
 
-echo "Enabling IAM API on ${PROJECT_ID}"
-gcloud services enable iam.googleapis.com --project="${PROJECT_ID}"
+# iamcredentials is what lets you act as the service account (impersonation). It must be on
+# before the application-default login below, or the token request fails in a fresh project.
+echo "Enabling IAM APIs on ${PROJECT_ID}"
+gcloud services enable iam.googleapis.com iamcredentials.googleapis.com --project="${PROJECT_ID}"
 
 if gcloud iam service-accounts describe "${tofu_email}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
   echo "Service account ${tofu_email} already exists"
@@ -244,18 +246,32 @@ if ! adc_impersonates; then
     export CLOUDSDK_CORE_DISABLE_PROMPTS="$saved"
   fi
 fi
+# The grant and the API can take a couple of minutes to take effect, so retry for a while.
+# Only stderr is kept (it names the real reason); the token itself goes to /dev/null.
 set +e
-gcloud auth application-default print-access-token >/dev/null 2>&1
-token_code=$?
-if [[ "$token_code" -ne 0 ]]; then
-  echo "Waiting for the impersonation grant to propagate"
-  sleep 20
-  gcloud auth application-default print-access-token >/dev/null 2>&1
+token_err=""
+token_code=1
+for attempt in 1 2 3 4 5 6 7 8; do
+  token_err=$(gcloud auth application-default print-access-token 2>&1 >/dev/null)
   token_code=$?
-fi
+  if [[ "$token_code" -eq 0 ]]; then
+    break
+  fi
+  echo "Waiting for the impersonation grant to take effect (attempt ${attempt}/8)"
+  sleep 15
+done
 set -e
 if [[ "$token_code" -ne 0 ]]; then
-  die "Application default credentials cannot yet act as ${tofu_email}. Re-run this script."
+  echo "Last error from gcloud:" >&2
+  printf '%s\n' "$token_err" | sed 's/^/  /' >&2
+  echo "" >&2
+  echo "Things to check:" >&2
+  echo "  - The browser login for application-default must use the same Google account as gcloud: ${GCLOUD_ACCOUNT}" >&2
+  echo "    (gcloud auth application-default revoke, then run this script again, and pick that account)." >&2
+  echo "  - If the error mentions an API that is not enabled, enable it and run this script again:" >&2
+  echo "    gcloud services enable iamcredentials.googleapis.com --project=${PROJECT_ID}" >&2
+  echo "  - A permission error right after the first run is usually propagation. Wait a few minutes and run this script again." >&2
+  die "Application default credentials cannot yet act as ${tofu_email}."
 fi
 
 echo "OpenTofu applies as ${tofu_email}"
