@@ -22,7 +22,7 @@ export function createApp({ apiBaseUrl, googleClientId, publicDir }) {
   const csp = [
     "default-src 'self'",
     "script-src 'self' https://accounts.google.com/gsi/client",
-    "style-src 'self' https://accounts.google.com/gsi/style",
+    "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
     "frame-src https://accounts.google.com/gsi/",
     `connect-src 'self' ${apiOrigin} https://accounts.google.com/gsi/`.trim(),
     "img-src 'self' data: https:",
