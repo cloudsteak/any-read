@@ -12,6 +12,7 @@ let prefetch = null; // { docId, index, promise }
 let lastSaved = "";
 let saveTimer = null;
 let loaded = false;
+let pauseTimer = null;
 
 // ---------- helpers ----------
 
@@ -147,6 +148,7 @@ async function refresh() {
     const [list, me] = await Promise.all([api("/v1/documents"), api("/v1/me")]);
     docs = list;
     renderLibrary();
+    if (!loaded) await loadGlossary();
     const pct = Math.round((me.usage.chars_today / me.usage.daily_char_limit) * 100);
     $("usage").textContent = `Mai felolvasási keret: ${pct}% felhasználva.`;
     if (!loaded) {
@@ -210,6 +212,7 @@ $("upload-form").addEventListener("submit", async (event) => {
   form.append("file", file);
   form.append("language", $("language").value);
   form.append("title", $("title").value);
+  form.append("voice", $("upload-voice").value);
   $("upload-button").disabled = true;
   setStatus("Feldolgozás…");
   try {
@@ -225,6 +228,44 @@ $("upload-form").addEventListener("submit", async (event) => {
   }
 });
 
+// ---------- glossary ----------
+
+function glossaryToText(entries) {
+  return Object.entries(entries).map(([term, spoken]) => `${term} = ${spoken}`).join("\n");
+}
+
+function textToGlossary(text) {
+  const entries = {};
+  for (const line of text.split("\n")) {
+    const at = line.indexOf("=");
+    if (at < 1) continue;
+    const term = line.slice(0, at).trim();
+    const spoken = line.slice(at + 1).trim();
+    if (term && spoken) entries[term] = spoken;
+  }
+  return entries;
+}
+
+async function loadGlossary() {
+  try {
+    $("glossary-text").value = glossaryToText((await api("/v1/glossary")).entries);
+  } catch (err) {
+    if (!(err instanceof AuthRequired)) setStatus(err.message, true);
+  }
+}
+
+$("glossary-save").addEventListener("click", async () => {
+  try {
+    const saved = await api("/v1/glossary", { method: "PUT", json: { entries: textToGlossary($("glossary-text").value) } });
+    $("glossary-text").value = glossaryToText(saved.entries);
+    prefetch = null; // prefetched audio used the old pronunciation
+    setStatus("Szótár mentve. A következő részeknél már az új kiejtést hallod.");
+    if (current) await loadChunk(current.doc, current.index, audio.currentTime || 0, !audio.paused);
+  } catch (err) {
+    if (!(err instanceof AuthRequired)) setStatus(err.message, true);
+  }
+});
+
 // ---------- player ----------
 
 const audio = $("audio");
@@ -236,6 +277,7 @@ function stopPlayback() {
   current = null;
   prefetch = null;
   clearInterval(saveTimer);
+  clearTimeout(pauseTimer);
   $("player").hidden = true;
 }
 
@@ -271,7 +313,7 @@ async function loadChunk(doc, index, position, autoplay) {
     ]);
     if (current?.objectUrl) URL.revokeObjectURL(current.objectUrl);
     const objectUrl = URL.createObjectURL(blob);
-    current = { doc, index, objectUrl };
+    current = { doc, index, objectUrl, pauseMs: chunk.pause_ms || 0 };
     prefetch = prefetch && prefetch.index === index ? null : prefetch;
 
     $("player").hidden = false;
@@ -279,6 +321,8 @@ async function loadChunk(doc, index, position, autoplay) {
     $("player-meta").textContent = `${index + 1}. rész / ${doc.chunk_count}`;
     $("chunk-text").textContent = chunk.text;
     $("chunk-text").lang = doc.language;
+    $("chunk-text").classList.toggle("heading", chunk.kind === "heading");
+    $("voice").value = doc.voice || "female";
     $("prev").disabled = index === 0;
     $("next").disabled = index + 1 >= doc.chunk_count;
 
@@ -300,6 +344,10 @@ audio.addEventListener("ended", async () => {
   if (index + 1 < doc.chunk_count) {
     await sendProgress(doc.id, index + 1, 0);
     doc.progress = { chunk: index + 1, position_s: 0, updated: new Date().toISOString() };
+    // A short silence after headings and paragraphs gives the reading its rhythm.
+    const wait = current.pauseMs / Number($("rate").value);
+    await new Promise((resolve) => { pauseTimer = setTimeout(resolve, wait); });
+    if (current?.doc.id !== doc.id || current.index !== index) return; // the user moved on meanwhile
     await loadChunk(doc, index + 1, 0, true);
   } else {
     setStatus("A dokumentum végére értél.");
@@ -311,6 +359,21 @@ audio.addEventListener("play", () => {
   saveTimer = setInterval(saveProgress, 5000);
 });
 audio.addEventListener("pause", () => { clearInterval(saveTimer); saveProgress(); });
+$("voice").addEventListener("change", async () => {
+  if (!current) return;
+  const { doc, index } = current;
+  const position = audio.currentTime || 0;
+  const wasPlaying = !audio.paused;
+  try {
+    const updated = await api(`/v1/documents/${doc.id}`, { method: "PATCH", json: { voice: $("voice").value } });
+    doc.voice = updated.voice;
+    prefetch = null; // the prefetched audio was in the old voice
+    await loadChunk(doc, index, position, wasPlaying);
+  } catch (err) {
+    $("voice").value = doc.voice;
+    if (!(err instanceof AuthRequired)) setStatus(err.message, true);
+  }
+});
 $("rate").addEventListener("change", () => { audio.playbackRate = Number($("rate").value); });
 $("prev").addEventListener("click", () => current && loadChunk(current.doc, current.index - 1, 0, !audio.paused));
 $("next").addEventListener("click", () => current && loadChunk(current.doc, current.index + 1, 0, !audio.paused));

@@ -34,6 +34,12 @@
       <div class="row">
         <button id="prev" type="button">&laquo; Előző rész</button>
         <button id="next" type="button">Következő rész &raquo;</button>
+        <label>Hang
+          <select id="voice">
+            <option value="female">Női hang</option>
+            <option value="male">Férfi hang</option>
+          </select>
+        </label>
         <label>Sebesség
           <select id="rate">
             <option value="0.75">0,75×</option>
@@ -56,9 +62,27 @@
             <option value="en">English</option>
           </select>
         </label>
+        <label>Hang
+          <select id="upload-voice">
+            <option value="female">Női hang</option>
+            <option value="male">Férfi hang</option>
+          </select>
+        </label>
         <label>Cím (nem kötelező) <input id="title" type="text" maxlength="120"></label>
         <button id="upload-button" type="submit">Feltöltés</button>
       </form>
+    </section>
+
+    <section aria-labelledby="glossary-title">
+      <h2 id="glossary-title">Kiejtési szótár</h2>
+      <details id="glossary">
+        <summary>Szakszavak kiejtése</summary>
+        <p>Soronként egy szó: <code>szó = ahogy ki kell mondani</code>. Például <code>IT = ájtí</code>.
+          A gyakori rövidítéseket (IT, AI, API, CPU…) a rendszer már tudja; ide a saját szavaidat írd,
+          ezek felülírják a beépítetteket. Mentés után a hang újra elkészül az új kiejtéssel.</p>
+        <textarea id="glossary-text" rows="6" spellcheck="false" placeholder="Kubernetes = kubernétesz"></textarea>
+        <button id="glossary-save" type="button">Szótár mentése</button>
+      </details>
     </section>
 
     <section aria-labelledby="library-title">

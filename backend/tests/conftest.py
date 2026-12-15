@@ -23,16 +23,19 @@ def fake_verifier(token: str) -> Principal:
 
 
 class FakeTts:
-    identity = "fake-voice"
+    identity = "fake"
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, str]] = []
+        self.calls: list[tuple[str, str, str]] = []
         self.fail = False
 
-    def synthesize(self, text: str, language: str) -> Audio:
+    def voice_name(self, language: str, gender: str) -> str:
+        return f"{language}-{gender}"
+
+    def synthesize(self, text: str, language: str, gender: str) -> Audio:
         if self.fail:
             raise RuntimeError("boom")
-        self.calls.append((text, language))
+        self.calls.append((text, language, gender))
         return Audio(data=b"AUDIO:" + text.encode(), mime="audio/mpeg", ext="mp3")
 
 

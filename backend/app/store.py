@@ -19,12 +19,16 @@ class Store(Protocol):
     def get_usage(self, tenant: str, day: str) -> int: ...
     def reserve_chars(self, tenant: str, day: str, chars: int, limit: int) -> bool: ...
     def release_chars(self, tenant: str, day: str, chars: int) -> None: ...
+    def get_glossary(self, tenant: str) -> dict[str, str]: ...
+    def set_glossary(self, tenant: str, glossary: dict[str, str]) -> None: ...
+    def set_voice(self, tenant: str, doc_id: str, voice: str) -> None: ...
 
 
 class MemoryStore:
     def __init__(self) -> None:
         self._docs: dict[str, dict[str, dict[str, Any]]] = {}
         self._usage: dict[tuple[str, str], int] = {}
+        self._glossary: dict[str, dict[str, str]] = {}
         self._lock = threading.Lock()
 
     def create_document(self, tenant, doc):
@@ -66,6 +70,20 @@ class MemoryStore:
         with self._lock:
             key = (tenant, day)
             self._usage[key] = max(0, self._usage.get(key, 0) - chars)
+
+    def get_glossary(self, tenant):
+        with self._lock:
+            return dict(self._glossary.get(tenant, {}))
+
+    def set_glossary(self, tenant, glossary):
+        with self._lock:
+            self._glossary[tenant] = dict(glossary)
+
+    def set_voice(self, tenant, doc_id, voice):
+        with self._lock:
+            doc = self._docs.get(tenant, {}).get(doc_id)
+            if doc is not None:
+                doc["voice"] = voice
 
 
 def _copy(doc: dict[str, Any]) -> dict[str, Any]:
@@ -125,3 +143,16 @@ class FirestoreStore:
 
     def release_chars(self, tenant, day, chars):
         self._usage_ref(tenant, day).set({"chars": self._fs.Increment(-chars)}, merge=True)
+
+    def _glossary_ref(self, tenant: str):
+        return self._client.collection("tenants").document(tenant).collection("settings").document("glossary")
+
+    def get_glossary(self, tenant):
+        snap = self._glossary_ref(tenant).get()
+        return dict((snap.to_dict() or {}).get("entries", {})) if snap.exists else {}
+
+    def set_glossary(self, tenant, glossary):
+        self._glossary_ref(tenant).set({"entries": glossary})
+
+    def set_voice(self, tenant, doc_id, voice):
+        self._docs(tenant).document(doc_id).update({"voice": voice})

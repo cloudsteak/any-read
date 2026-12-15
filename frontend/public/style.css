@@ -18,3 +18,5 @@ ul { list-style: none; padding: 0; display: grid; gap: .5rem; }
 li { display: flex; gap: .5rem; align-items: center; justify-content: space-between; border: 1px solid #8884; border-radius: .5rem; padding: .5rem .75rem; }
 li.current { border-color: var(--accent); }
 li .meta { color: #888; font-size: .875rem; }
+#chunk-text.heading { font-weight: 600; font-size: 1.1em; }
+details textarea { width: 100%; font-family: monospace; }

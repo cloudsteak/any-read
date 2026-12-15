@@ -25,10 +25,12 @@ def extract_text(data: bytes, max_chars: int) -> str:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             raise PdfError("A PDF jelszóval védett.")
+        raw_pages = [page.extract_text() or "" for page in reader.pages]
+        raw_pages = strip_running_lines(raw_pages)
         parts: list[str] = []
         total = 0
-        for page in reader.pages:
-            text = _clean_page(page.extract_text() or "")
+        for raw in raw_pages:
+            text = _clean_page(raw)
             if text:
                 parts.append(text)
                 total += len(text)
@@ -48,6 +50,44 @@ def extract_text(data: bytes, max_chars: int) -> str:
         else:
             out += " " + part  # a sentence that runs over a page break
     return out.strip()
+
+
+_EDGE_LINES = 2  # how many lines at the top and bottom of a page can be a running header or footer
+_MIN_PAGES = 4
+
+
+def _line_key(line: str) -> str:
+    # "Report 2024 - 12" and "Report 2024 - 13" are the same running line
+    return re.sub(r"\d+", "#", " ".join(line.split())).lower()
+
+
+def strip_running_lines(pages: list[str]) -> list[str]:
+    """Remove headers and footers that repeat on most pages (title, chapter, "Page 3 of 10").
+
+    Only the first and last few lines of a page are considered, and only lines that repeat on at least
+    half of the pages, so a book without running headers (an ebook) comes out unchanged.
+    """
+    if len(pages) < _MIN_PAGES:
+        return pages
+    split = [[ln for ln in page.replace("\r", "").split("\n")] for page in pages]
+
+    def edges(lines: list[str]) -> list[int]:
+        filled = [i for i, ln in enumerate(lines) if ln.strip()]
+        if len(filled) <= 2 * _EDGE_LINES:  # too short to tell a header from the body
+            return []
+        return filled[:_EDGE_LINES] + filled[-_EDGE_LINES:]
+
+    counts: dict[str, int] = {}
+    for lines in split:
+        for key in {_line_key(lines[i]) for i in edges(lines)}:
+            counts[key] = counts.get(key, 0) + 1
+    needed = max(3, (len(pages) + 1) // 2)
+    repeated = {k for k, n in counts.items() if n >= needed and re.search(r"[^\W\d_#]|#", k)}
+    out = []
+    for lines in split:
+        drop = {i for i in set(edges(lines)) if _line_key(lines[i]) in repeated}
+        out.append("\n".join(ln for i, ln in enumerate(lines) if i not in drop))
+    return out
 
 
 def _clean_page(text: str) -> str:

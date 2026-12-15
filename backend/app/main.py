@@ -19,9 +19,10 @@ from pydantic import BaseModel, Field
 from . import blobs as blobs_mod
 from . import store as store_mod
 from .auth import AuthError, Principal, Verifier, google_verifier
-from .chunker import split_text
-from .config import Settings
+from .chunker import normalize, split_document
+from .config import GENDERS, Settings
 from .pdf import PdfError, extract_text
+from .speech import prepare
 from .tts import Synthesizer, build_synthesizer
 
 log = logging.getLogger("any-read")
@@ -32,6 +33,14 @@ _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 class ProgressIn(BaseModel):
     chunk: int = Field(ge=0)
     position_s: float = Field(ge=0, le=86_400)
+
+
+class DocumentPatch(BaseModel):
+    voice: str | None = None
+
+
+class GlossaryIn(BaseModel):
+    entries: dict[str, str]
 
 
 def _now() -> str:
@@ -74,7 +83,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.allowed_origins),
-        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
         allow_credentials=False,
         max_age=600,
@@ -106,7 +115,14 @@ def create_app(
         return doc
 
     def view(doc: dict[str, Any]) -> dict[str, Any]:
-        return {k: doc[k] for k in ("id", "title", "language", "chunk_count", "char_count", "created", "progress")}
+        out = {k: doc[k] for k in ("id", "title", "language", "chunk_count", "char_count", "created", "progress")}
+        out["voice"] = doc.get("voice", settings.default_voice)
+        return out
+
+    def check_voice(voice: str) -> str:
+        if voice not in GENDERS:
+            raise HTTPException(422, "voice must be 'female' or 'male'.")
+        return voice
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -134,10 +150,12 @@ def create_app(
         file: UploadFile = File(...),
         language: str = Form(...),
         title: str = Form(default=""),
+        voice: str = Form(default=""),
         who: Principal = Depends(principal),
     ) -> dict[str, Any]:
         if language not in LANGUAGES:
             raise HTTPException(422, "language must be 'hu' or 'en'.")
+        voice = check_voice(voice or settings.default_voice)
         if len(store.list_documents(who.tenant_id)) >= settings.max_documents_per_tenant:
             raise HTTPException(409, "Document limit reached. Delete one first.")
         data = file.file.read(settings.max_upload_bytes + 1)
@@ -149,7 +167,7 @@ def create_app(
             raise HTTPException(422, str(exc))
         if len(text) < 20:
             raise HTTPException(422, "A PDF-ből nem nyerhető ki szöveg (szkennelt PDF? OCR még nincs).")
-        chunks = split_text(text, settings.max_chunk_bytes)
+        chunks = split_document(text, settings.max_chunk_bytes)
 
         doc_id = uuid.uuid4().hex
         name = (title.strip() or os.path.splitext(file.filename or "")[0] or "Dokumentum")[:120]
@@ -158,6 +176,7 @@ def create_app(
             "id": doc_id,
             "title": name,
             "language": language,
+            "voice": voice,
             "chunk_count": len(chunks),
             "char_count": len(text),
             "created": _now(),
@@ -171,6 +190,28 @@ def create_app(
     def get_document(doc_id: str, who: Principal = Depends(principal)) -> dict[str, Any]:
         return view(own_document(doc_id, who))
 
+    @app.patch("/v1/documents/{doc_id}")
+    def patch_document(doc_id: str, body: DocumentPatch, who: Principal = Depends(principal)) -> dict[str, Any]:
+        doc = own_document(doc_id, who)
+        if body.voice is not None:
+            doc["voice"] = check_voice(body.voice)
+            store.set_voice(who.tenant_id, doc_id, doc["voice"])
+        return view(doc)
+
+    @app.get("/v1/glossary")
+    def get_glossary(who: Principal = Depends(principal)) -> dict[str, Any]:
+        return {"entries": store.get_glossary(who.tenant_id)}
+
+    @app.put("/v1/glossary")
+    def put_glossary(body: GlossaryIn, who: Principal = Depends(principal)) -> dict[str, Any]:
+        entries = {k.strip(): v.strip() for k, v in body.entries.items() if k.strip() and v.strip()}
+        if len(entries) > settings.max_glossary_entries:
+            raise HTTPException(422, f"At most {settings.max_glossary_entries} glossary entries.")
+        if any(len(k) > 60 or len(v) > 120 for k, v in entries.items()):
+            raise HTTPException(422, "A glossary term is at most 60 characters, its pronunciation 120.")
+        store.set_glossary(who.tenant_id, entries)
+        return {"entries": entries}
+
     @app.delete("/v1/documents/{doc_id}", status_code=204)
     def delete_document(doc_id: str, who: Principal = Depends(principal)) -> Response:
         own_document(doc_id, who)
@@ -179,26 +220,32 @@ def create_app(
         store.delete_document(who.tenant_id, doc_id)
         return Response(status_code=204)
 
-    def load_chunks(doc_id: str, who: Principal) -> list[str]:
+    def load_chunks(doc_id: str, who: Principal) -> list[dict[str, Any]]:
         raw = blobs.get(f"docs/{who.tenant_id}/{doc_id}/chunks.json")
         if raw is None:
             raise HTTPException(404, "Document text is missing.")
-        return json.loads(raw)
+        return normalize(json.loads(raw))
 
     @app.get("/v1/documents/{doc_id}/chunks/{index}")
     def get_chunk(doc_id: str, index: int, who: Principal = Depends(principal)) -> dict[str, Any]:
         doc = own_document(doc_id, who)
         if not 0 <= index < doc["chunk_count"]:
             raise HTTPException(404, "No such chunk.")
-        return {"index": index, "text": load_chunks(doc_id, who)[index]}
+        chunk = load_chunks(doc_id, who)[index]
+        return {"index": index, "text": chunk["text"], "kind": chunk["kind"], "pause_ms": chunk["pause_ms"]}
 
     @app.get("/v1/documents/{doc_id}/chunks/{index}/audio")
     def get_audio(doc_id: str, index: int, who: Principal = Depends(principal)) -> Response:
         doc = own_document(doc_id, who)
         if not 0 <= index < doc["chunk_count"]:
             raise HTTPException(404, "No such chunk.")
-        voice = hashlib.sha256(f"{synthesizer.identity}|{doc['language']}".encode()).hexdigest()[:16]
-        prefix = f"audio/{who.tenant_id}/{doc_id}/{voice}/{index}"
+        gender = check_voice(doc.get("voice", settings.default_voice))
+        chunk = load_chunks(doc_id, who)[index]
+        # What the voice reads: terms and abbreviations respelled, paragraph ends marked. The glossary is
+        # part of the cache key, so editing it makes the next play synthesize again.
+        spoken = prepare(chunk["text"], doc["language"], store.get_glossary(who.tenant_id), chunk["kind"])
+        key = f"{synthesizer.identity}|{synthesizer.voice_name(doc['language'], gender)}|{doc['language']}|{spoken}"
+        prefix = f"audio/{who.tenant_id}/{doc_id}/{hashlib.sha256(key.encode()).hexdigest()[:16]}/{index}"
         headers = {"Cache-Control": "private, max-age=86400"}
         for ext, mime in (("mp3", "audio/mpeg"), ("wav", "audio/wav")):
             cached = blobs.get(f"{prefix}.{ext}")
@@ -210,14 +257,13 @@ def create_app(
                 cached = blobs.get(f"{prefix}.{ext}")
                 if cached is not None:
                     return Response(cached, media_type=mime, headers=headers)
-            text = load_chunks(doc_id, who)[index]
             day = _today()
-            if not store.reserve_chars(who.tenant_id, day, len(text), settings.daily_char_limit):
+            if not store.reserve_chars(who.tenant_id, day, len(spoken), settings.daily_char_limit):
                 raise HTTPException(429, "A mai felolvasási keret elfogyott. Holnap folytathatod.")
             try:
-                audio = synthesizer.synthesize(text, doc["language"])
+                audio = synthesizer.synthesize(spoken, doc["language"], gender)
             except Exception:
-                store.release_chars(who.tenant_id, day, len(text))
+                store.release_chars(who.tenant_id, day, len(spoken))
                 log.exception("synthesis failed tenant=%s doc=%s chunk=%d", who.tenant_id, doc_id, index)
                 raise HTTPException(502, "A felolvasás most nem sikerült.")
             blobs.put(f"{prefix}.{audio.ext}", audio.data, audio.mime)

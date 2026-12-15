@@ -13,25 +13,29 @@ from .base import Audio
 
 
 class GeminiSynthesizer:
-    def __init__(self, project_id: str, location: str, model: str, voice: str) -> None:
+    def __init__(self, project_id: str, location: str, model: str, voices: dict[str, str], style: str = "") -> None:
         from google import genai
 
         self._genai = genai
         self._client = genai.Client(vertexai=True, project=project_id or None, location=location)
         self._model = model
-        self._voice = voice
-        self.identity = f"gemini-{model}-{voice}"
+        self._voices = voices
+        self._style = style.strip()
+        self.identity = f"gemini-{model}"
 
-    def synthesize(self, text: str, language: str) -> Audio:
+    def voice_name(self, language: str, gender: str) -> str:
+        return self._voices[gender]
+
+    def synthesize(self, text: str, language: str, gender: str) -> Audio:
         types = self._genai.types
         response = self._client.models.generate_content(
             model=self._model,
-            contents=text,
+            contents=f"{self._style}\n\n{text}" if self._style else text,
             config=types.GenerateContentConfig(
                 response_modalities=["AUDIO"],
                 speech_config=types.SpeechConfig(
                     voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=self._voice)
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=self.voice_name(language, gender))
                     )
                 ),
             ),
